@@ -71,6 +71,9 @@ import {
   buyItem,
   equipItem,
   verifyNicknameOwner,
+  needsPreload,
+  preloadGroup,
+  flushPendingSaves,
 } from './records.js';
 
 const PORT = Number(process.env.PORT) || 8787;
@@ -469,11 +472,28 @@ wss.on('connection', (socket, req) => {
       send(socket, 'error', { message: '잘못된 메시지예요.' });
       return;
     }
-    try {
-      handleMessage(socket, msg);
-    } catch (err) {
-      send(socket, 'error', { message: err.message || '오류가 발생했어요.' });
+    const run = () => {
+      try {
+        handleMessage(socket, msg);
+      } catch (err) {
+        send(socket, 'error', { message: err.message || '오류가 발생했어요.' });
+      }
+    };
+    // 이 메시지가 아직 메모리에 없는 반 기록을 쓰면, 먼저 비동기로 불러온 뒤 처리한다.
+    // 같은 접속의 메시지 순서를 지키려고, 앞에 기다리는 메시지가 있으면 그 뒤에 줄을 선다.
+    const codes = groupCodesOf(msg).filter(needsPreload);
+    if (codes.length === 0 && !socket.waiting) {
+      run();
+      return;
     }
+    socket.waiting = (socket.waiting || 0) + 1;
+    socket.queue = (socket.queue || Promise.resolve())
+      .then(() => Promise.all(codes.map((c) => preloadGroup(c))))
+      .catch(() => {})
+      .then(run)
+      .finally(() => {
+        socket.waiting -= 1;
+      });
   });
 
   socket.on('close', () => {
@@ -498,6 +518,15 @@ wss.on('connection', (socket, req) => {
     for (const r of touched) broadcastRoom(r);
   });
 });
+
+// 반 기록(교사 PIN 반 코드)을 처음 여는 메시지들. 여기서 나온 코드만 미리 불러온다.
+const GROUP_CODE_MESSAGES = new Set(['groupOpen', 'linkGroup', 'shopLogin', 'groupAdjust', 'groupSettings', 'groupReleaseNickname', 'groupMarkAttendance']);
+function groupCodesOf(msg) {
+  const out = [];
+  if (msg && GROUP_CODE_MESSAGES.has(msg.type) && typeof msg.code === 'string' && msg.code) out.push(msg.code);
+  if (msg && msg.type === 'createRoom' && typeof msg.groupCode === 'string' && msg.groupCode) out.push(msg.groupCode);
+  return out;
+}
 
 function handleMessage(socket, msg) {
   switch (msg.type) {
@@ -1023,5 +1052,22 @@ function requireHostRoom(socket, roomId) {
   if (!room.hostSockets.has(socket)) throw new Error('호스트만 사용할 수 있어요.');
   return room;
 }
+
+// 서버가 꺼질 때(배포·재시작) 아직 보내지 못한 반 기록 저장을 마저 보내고 끈다.
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`${signal} 받음: 남은 반 기록 저장을 마무리하는 중…`);
+  try {
+    const left = await flushPendingSaves({ timeoutMs: 15000 });
+    if (left.length) console.error(`저장하지 못한 반: ${left.join(', ')}`);
+  } catch (err) {
+    console.error('저장 마무리 중 오류:', err?.message || err);
+  }
+  process.exit(0);
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
 
 console.log(`church-game server listening on ws://localhost:${PORT}`);

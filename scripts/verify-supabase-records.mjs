@@ -28,6 +28,9 @@ try {
   const buy = records.buyItem(code, key, 'hat-melon', { now });
   assert(buy.charged === 7, '상점 구입');
 
+  // 저장은 뒤에서 차례로 보내므로, 캐시를 비우기 전에 남은 저장을 다 보낸다.
+  const left = await records.flushPendingSaves();
+  assert(left.length === 0, '남은 저장 없이 모두 보냄');
   records._clearCache();
   const sum = records.groupSummary(code, { now });
   const member = sum.members.find((m) => m.nickname === '검증사자');

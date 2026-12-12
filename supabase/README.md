@@ -9,10 +9,15 @@
 - `move_church_game_schema` — 테이블을 `church_game` 스키마로 옮기고 접두어를 제거 (`classes`, `members`, `attendance`, `talent_ledger`, `shop_items`, `games`)
 - `20261112_question_reports` — 문제 신고(`question_reports`)와 검토/숨김(`question_reviews`). **운영 적용은 승인 후.** 검토 비밀번호는 서버 환경 변수 `QUESTION_REVIEW_PASSWORD`(값은 커밋하지 않음).
 
+아직 적용하지 않은 마이그레이션:
+- `20261212_multi_church_schema` — 여러 교회 공개용 새 구조(교회 > 부서 > 반 > 학생 명부 > 출석·게임·달란트). 새 스키마 `church_platform`에 표를 새로 만들 뿐, `church_game`은 건드리지 않습니다. 서버 코드는 아직 이 표를 쓰지 않습니다. **운영 적용은 승인 후.** 교사 계정은 Supabase Auth(`auth.users`)를 씁니다.
+
 권한: RLS 켜짐, 정책 없음, 스키마/테이블 권한은 `service_role`과 `postgres`만.
 
 Data API로 쓰려면 대시보드 Settings → API → Exposed schemas에 `church_game`을 추가해야 합니다. 서버는 `Accept-Profile`/`Content-Profile: church_game` 헤더를 씁니다.
 
 서버는 `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`가 있을 때만 Supabase를 쓰고, 없으면 로컬 JSON 파일로 동작합니다(`npm run verify`는 오프라인).
+
+저장 방식: 반 기록은 메모리를 먼저 바꾸고, Supabase 저장은 뒤에서 차례로 보냅니다(같은 반에 몰리면 합치고, 실패하면 다시 시도). 메시지가 아직 안 불러온 반을 쓰면 먼저 비동기로 불러온 뒤 처리하므로 DB 응답을 기다리는 동안 다른 접속이 멈추지 않습니다. 서버가 꺼질 때(SIGTERM) 남은 저장을 마저 보냅니다. 가짜 DB로 확인: `npm run verify:async`.
 
 실제 DB 검사: `npm run verify:supabase` (환경 변수 필요, 끝나면 테스트 행을 지웁니다).
