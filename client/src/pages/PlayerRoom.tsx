@@ -14,6 +14,8 @@ import { ShopPanel } from '../components/ShopPanel';
 import { LegalFooter } from '../components/LegalFooter';
 import { QuestionTimerBar } from '../components/QuestionTimerBar';
 import { questionLeftMs, useQuestionClock } from '../roomTime';
+import { ControlModeSelector } from '../components/ControlModeSelector';
+import { chooseDir, loadControlMode, newInputState, saveControlMode, usesJoystick, usesMapDrag, type ControlMode, type InputState, type Vec2 } from '../controlMode';
 
 const AvatarPreview3D = lazy(() => import('../three/AvatarPreview3D'));
 
@@ -121,6 +123,23 @@ function saveDock(place: DockPlace) {
   }
 }
 
+// ---- 조작 방식별 안내 문구 ----
+const PLAY_HINT: Record<ControlMode, string> = {
+  stick: '지도의 O/X 를 누르면 걸어가요. 조이스틱으로 직접 움직여도 돼요.',
+  drag: '지도를 손가락으로 끌면 따라 걸어가요. O/X 를 톡 누르면 그 자리로 가요.',
+  both: '지도를 끌거나 조이스틱으로 움직여요. O/X 를 톡 누르면 걸어가요.',
+};
+const PLAY_HINT_ANSWERED: Record<ControlMode, string> = {
+  stick: '선택 완료! 조이스틱으로 자리를 옮길 수도 있어요.',
+  drag: '선택 완료! 지도를 끌어서 자리를 옮길 수도 있어요.',
+  both: '선택 완료! 지도를 끌거나 조이스틱으로 자리를 옮길 수도 있어요.',
+};
+const CONTROL_MODE_DESC: Record<ControlMode, string> = {
+  stick: '왼쪽 조이스틱으로 움직이고, 지도의 O/X 를 누르면 걸어가요.',
+  drag: '조이스틱 없이 지도를 손가락으로 끌어 움직여요. 화면이 깔끔해요.',
+  both: '조이스틱과 지도 끌기를 같이 써요. 나중에 닿은 쪽이 먼저예요.',
+};
+
 // ---- 조이스틱 감도 (손으로 움직일 때의 속도 배율. 1.0 = 예전 속도, 서버가 0.8~2.0 으로 한 번 더 자른다) ----
 const SENS_KEY = 'church-game:joystick-sens';
 const SENS_OPTIONS = [0.8, 1, 1.5, 2];
@@ -200,8 +219,25 @@ function GaitButton({ kind, gait, now, roomId }: { kind: Gait; gait: GaitView; n
   );
 }
 
-function MovementControls({ roomId, gait, children }: { roomId?: string; gait: GaitView; children?: ReactNode }) {
-  const dirRef = useRef({ x: 0, z: 0 });
+function MovementControls({
+  roomId,
+  gait,
+  mode,
+  onModeChange,
+  inputRef,
+  meRef,
+  children,
+}: {
+  roomId?: string;
+  gait: GaitView;
+  mode: ControlMode;
+  onModeChange: (mode: ControlMode) => void;
+  inputRef: { current: InputState };
+  meRef: { current: Vec2 | null };
+  children?: ReactNode;
+}) {
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const [sens, setSens] = useState<number>(loadSens);
   const sensRef = useRef(sens);
   sensRef.current = sens;
@@ -213,7 +249,7 @@ function MovementControls({ roomId, gait, children }: { roomId?: string; gait: G
 
   useEffect(() => {
     const id = setInterval(() => {
-      gameSocket.send('move', { roomId, dir: dirRef.current, sens: sensRef.current });
+      gameSocket.send('move', { roomId, dir: chooseDir(inputRef.current, modeRef.current, meRef.current), sens: sensRef.current });
     }, MOVE_SEND_INTERVAL_MS);
     return () => clearInterval(id);
   }, [roomId]);
@@ -260,45 +296,57 @@ function MovementControls({ roomId, gait, children }: { roomId?: string; gait: G
 
   return (
     <div ref={rootRef} className={`movement-controls dock-${dock.side} dock-row-${dock.row} ${drag ? 'dragging' : ''}`} data-dock={`${dock.side}-${dock.row}`}>
+      <ControlModeSelector mode={mode} onChange={onModeChange} className="control-mode-dock" />
       <div className="joy-slot" style={drag ? { transform: `translate(${drag.dx}px, ${drag.dy}px)` } : undefined}>
-        <div className="joy-tools">
-          <button
-            type="button"
-            className="joy-grip"
-            aria-label={`조이스틱 자리 옮기기 (지금: ${DOCK_LABELS[dock.side]} ${dock.row === 'top' ? '위' : '아래'})`}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              if (dragRef.current) return;
-              dragRef.current = { pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false };
-              try {
-                e.currentTarget.setPointerCapture(e.pointerId);
-              } catch {
-                /* best-effort */
-              }
+        {usesJoystick(mode) && (
+          <div className="joy-tools">
+            <button
+              type="button"
+              className="joy-grip"
+              aria-label={`조이스틱 자리 옮기기 (지금: ${DOCK_LABELS[dock.side]} ${dock.row === 'top' ? '위' : '아래'})`}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                if (dragRef.current) return;
+                dragRef.current = { pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false };
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  /* best-effort */
+                }
+              }}
+              onPointerMove={(e) => {
+                const d = dragRef.current;
+                if (!d || d.pointerId !== e.pointerId) return;
+                e.preventDefault();
+                const dx = e.clientX - d.x0;
+                const dy = e.clientY - d.y0;
+                if (!d.moved && Math.hypot(dx, dy) < DRAG_START_PX) return;
+                d.moved = true;
+                setDrag({ dx, dy, target: targetAt(e.clientX, e.clientY) });
+              }}
+              onPointerUp={(e) => endDrag(e, false)}
+              onPointerCancel={(e) => endDrag(e, true)}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              <span className="joy-grip-dots" aria-hidden />
+              옮기기
+            </button>
+            <button type="button" className="joy-reset" disabled={isDefault} onClick={() => place(DEFAULT_DOCK)}>
+              초기화
+            </button>
+          </div>
+        )}
+        {usesJoystick(mode) && (
+          <Joystick
+            onChange={(dir) => {
+              const input = inputRef.current;
+              const wasOn = Math.hypot(input.joy.x, input.joy.z) > 0.05;
+              input.joy = dir;
+              if (!wasOn && Math.hypot(dir.x, dir.z) > 0.05) input.joyAt = performance.now();
             }}
-            onPointerMove={(e) => {
-              const d = dragRef.current;
-              if (!d || d.pointerId !== e.pointerId) return;
-              e.preventDefault();
-              const dx = e.clientX - d.x0;
-              const dy = e.clientY - d.y0;
-              if (!d.moved && Math.hypot(dx, dy) < DRAG_START_PX) return;
-              d.moved = true;
-              setDrag({ dx, dy, target: targetAt(e.clientX, e.clientY) });
-            }}
-            onPointerUp={(e) => endDrag(e, false)}
-            onPointerCancel={(e) => endDrag(e, true)}
-            onContextMenu={(e) => e.preventDefault()}
-          >
-            <span className="joy-grip-dots" aria-hidden />
-            옮기기
-          </button>
-          <button type="button" className="joy-reset" disabled={isDefault} onClick={() => place(DEFAULT_DOCK)}>
-            초기화
-          </button>
-        </div>
-        <Joystick onChange={(dir) => { dirRef.current = dir; }} />
-        <div className="joy-sens" role="group" aria-label="조이스틱 속도 배율">
+          />
+        )}
+        <div className="joy-sens" role="group" aria-label="이동 속도 배율">
           <span className="joy-sens-label">속도</span>
           {SENS_OPTIONS.map((v) => (
             <button
@@ -365,6 +413,23 @@ export function PlayerRoom() {
   const [attendance, setAttendance] = useState<{ streak: number; streakBonus: number } | null>(null);
   const [gait, setGait] = useState<GaitView>(INITIAL_GAIT);
   const webglAvailable = useMemo(() => isWebGLAvailable(), []);
+  // 조작 방식 (이 기기에만 저장). 대기 화면과 게임 중 조작판 어디서 바꿔도 같은 값이다.
+  const [controlMode, setControlModeState] = useState<ControlMode>(loadControlMode);
+  const inputRef = useRef<InputState>(newInputState());
+  const meRef = useRef<Vec2 | null>(null);
+  meRef.current = positions[deviceId] ? { x: positions[deviceId].x, z: positions[deviceId].z } : null;
+  function changeControlMode(next: ControlMode) {
+    // 방식을 바꾸면 손에 닿아 있던 입력은 모두 놓은 것으로 본다 (움직임이 남지 않게).
+    inputRef.current.joy = { x: 0, z: 0 };
+    inputRef.current.map = null;
+    setControlModeState(next);
+    saveControlMode(next);
+  }
+  function setMapTarget(target: Vec2 | null) {
+    const input = inputRef.current;
+    if (target && !input.map) input.mapAt = performance.now();
+    input.map = target;
+  }
 
   useEffect(() => {
     gameSocket.connect();
@@ -549,6 +614,11 @@ export function PlayerRoom() {
           <div className="card stack">
             <p className="subtitle">선생님이 퀴즈를 시작하면 바로 알려드려요. 잠시만 기다려주세요!</p>
             <p>참여 인원: {room.players.length}명</p>
+            <div className="control-mode-lobby">
+              <p className="picker-label">조작 방식을 골라요</p>
+              <ControlModeSelector mode={controlMode} onChange={changeControlMode} />
+              <p className="play-hint">{CONTROL_MODE_DESC[controlMode]}</p>
+            </div>
             {me && (
               <div className="my-character">
                 <AvatarIcon avatarId={me.avatar} cosmetics={me.cosmetics} size={72} />
@@ -586,16 +656,14 @@ export function PlayerRoom() {
               positions={positions}
               meId={deviceId}
               onPickZone={answered ? undefined : answer}
+              dragEnabled={usesMapDrag(controlMode)}
+              onDragTarget={setMapTarget}
             />
 
-            <p className="play-hint">
-              {answered
-                ? '선택 완료! 조이스틱으로 자리를 옮길 수도 있어요.'
-                : '지도의 O/X 를 누르면 걸어가요. 조이스틱으로 직접 움직여도 돼요.'}
-            </p>
+            <p className="play-hint">{(answered ? PLAY_HINT_ANSWERED : PLAY_HINT)[controlMode]}</p>
             <p className="play-hint play-rule">정답 공개 때 서 있는 O/X 자리로 채점해요. (처음 누른 버튼이 아니에요)</p>
 
-            <MovementControls roomId={roomId} gait={gait}>
+            <MovementControls roomId={roomId} gait={gait} mode={controlMode} onModeChange={changeControlMode} inputRef={inputRef} meRef={meRef}>
               <div className="ox-buttons">
                 <button className="ox-button o" disabled={answered} onClick={() => answer('O')}>
                   O

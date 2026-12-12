@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
+import { isDragMove, mapPointToWorld, type Vec2 } from '../controlMode';
 import { AvatarIcon } from './AvatarIcon';
 import { FloorDecal } from './FloorDecal';
 import type { PlayerPosition, PlayerSnapshot, Rect, Zones } from '../protocol';
@@ -24,6 +26,10 @@ interface Props {
   /** 정답 공개 때 맞힌 친구들 (맞히면 폴짝, 틀리면 풀이 죽는 작은 동작). */
   correctPlayerIds?: string[];
   className?: string;
+  /** 지도를 손가락으로 끌어 걷게 할 수 있는지 (학생 폰의 조작 방식). 짧은 탭은 그대로 O/X 구역 누르기. */
+  dragEnabled?: boolean;
+  /** 끄는 동안 손가락 자리(월드 좌표). 손을 떼면 null. */
+  onDragTarget?: (target: Vec2 | null) => void;
 }
 
 const ME_SIZE = 30;
@@ -123,7 +129,7 @@ function placeNames(
 
 /** Top-down 2D view of the quiz floor: x runs left to right, z runs top to bottom
  *  (joystick "down" = +z), so it matches what the joystick does. */
-export function PlayerMap({ bounds = DEFAULT_BOUNDS, zones = DEFAULT_ZONES, players, positions, meId, onPickZone, correctAnswer, correctPlayerIds, className }: Props) {
+export function PlayerMap({ bounds = DEFAULT_BOUNDS, zones = DEFAULT_ZONES, players, positions, meId, onPickZone, correctAnswer, correctPlayerIds, className, dragEnabled, onDragTarget }: Props) {
   const w = bounds.xmax - bounds.xmin;
   const h = bounds.zmax - bounds.zmin;
   const fx = (x: number) => Math.max(0, Math.min(1, (x - bounds.xmin) / w));
@@ -133,6 +139,33 @@ export function PlayerMap({ bounds = DEFAULT_BOUNDS, zones = DEFAULT_ZONES, play
 
   // Name tags are laid out in pixels, so track the map's real size.
   const mapRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ pointerId: number; x0: number; y0: number; dragging: boolean } | null>(null);
+  const suppressClickRef = useRef(false);
+  const [dragPoint, setDragPoint] = useState<Vec2 | null>(null);
+  const boundsRef = useRef(bounds);
+  boundsRef.current = bounds;
+
+  function endDrag(e: ReactPointerEvent<HTMLDivElement>) {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    if (d.dragging) {
+      // 끌다가 뗀 손은 O/X 누르기가 아니다. 곧 오는 click 을 한 번 막는다.
+      suppressClickRef.current = true;
+      setTimeout(() => { suppressClickRef.current = false; }, 80);
+      setDragPoint(null);
+      onDragTarget?.(null);
+    }
+  }
+
+  // 조작 방식이 바뀌거나 지도가 사라지면 끌고 있던 목표를 놓는다.
+  useEffect(() => {
+    if (dragEnabled) return;
+    if (dragRef.current?.dragging) onDragTarget?.(null);
+    dragRef.current = null;
+    setDragPoint(null);
+  }, [dragEnabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onDragTarget?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   const [mapSize, setMapSize] = useState({ w: 0, h: 0 });
   useEffect(() => {
     const el = mapRef.current;
@@ -164,7 +197,37 @@ export function PlayerMap({ bounds = DEFAULT_BOUNDS, zones = DEFAULT_ZONES, play
   );
 
   return (
-    <div ref={mapRef} className={`player-map ${className ?? ''}`} aria-label="퀴즈 지도">
+    <div
+      ref={mapRef}
+      className={'player-map ' + (className ?? '') + (dragEnabled ? ' drag-on' : '')}
+      aria-label="퀴즈 지도"
+      onPointerDown={(e) => {
+        if (!dragEnabled || dragRef.current) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        dragRef.current = { pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, dragging: false };
+      }}
+      onPointerMove={(e) => {
+        const d = dragRef.current;
+        if (!d || d.pointerId !== e.pointerId || !dragEnabled) return;
+        if (!d.dragging) {
+          if (!isDragMove(e.clientX - d.x0, e.clientY - d.y0)) return;
+          d.dragging = true;
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            /* capture is best-effort */
+          }
+        }
+        e.preventDefault();
+        const rect = e.currentTarget.getBoundingClientRect();
+        const target = mapPointToWorld(rect, boundsRef.current, e.clientX, e.clientY);
+        setDragPoint(target);
+        onDragTarget?.(target);
+      }}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
+    >
       {(['O', 'X'] as const).map((key) => {
         const z = zones[key];
         const cls = [
@@ -179,7 +242,7 @@ export function PlayerMap({ bounds = DEFAULT_BOUNDS, zones = DEFAULT_ZONES, play
             className={cls}
             disabled={!onPickZone}
             aria-label={`${key} 구역으로 가기`}
-            onClick={() => onPickZone?.(key)}
+            onClick={() => { if (!suppressClickRef.current) onPickZone?.(key); }}
             style={{
               left: px(z.xmin),
               top: pz(z.zmin),
@@ -193,6 +256,10 @@ export function PlayerMap({ bounds = DEFAULT_BOUNDS, zones = DEFAULT_ZONES, play
           </button>
         );
       })}
+
+      {dragEnabled && dragPoint && (
+        <span className="player-map-target" style={{ left: px(dragPoint.x), top: pz(dragPoint.z) }} aria-hidden="true" />
+      )}
 
       {ordered.map((p) => {
         const pos = positions[p.id];

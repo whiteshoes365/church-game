@@ -2347,6 +2347,27 @@ button {
   touch-action: manipulation;
 }
 
+/* 지도 끌기가 켜져 있으면 끄는 동안 페이지가 스크롤되지 않게 한다 */
+.player-map.drag-on {
+  touch-action: none;
+}
+
+.player-map-target {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border: 3px solid var(--border);
+  border-radius: 50%;
+  background: rgba(255, 224, 102, 0.55);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.player-map.drag-on .player-map-zone:disabled {
+  pointer-events: none;
+}
+
 /* In the question layout the map takes whatever height is left between the
    question and the controls, but never collapses below a usable size. */
 .player-map.player-map-fill {
@@ -3171,17 +3192,17 @@ button {
 
 .movement-controls.dock-left {
   grid-template-columns: auto minmax(0, 1fr);
-  grid-template-areas: 'joy ox' 'joy act';
+  grid-template-areas: 'mode mode' 'joy ox' 'joy act';
 }
 
 .movement-controls.dock-right {
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: 'ox joy' 'act joy';
+  grid-template-areas: 'mode mode' 'ox joy' 'act joy';
 }
 
 .movement-controls.dock-center {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  grid-template-areas: 'ox joy act';
+  grid-template-areas: 'mode mode mode' 'ox joy act';
 }
 
 .joy-slot {
@@ -4394,6 +4415,7 @@ button {
 }
 
 .joy-sens-label {
+  margin-right: 3px;
   font-size: 11px;
   font-weight: 700;
   color: var(--text-dim);
@@ -4402,7 +4424,7 @@ button {
 
 .joy-sens-btn {
   flex: 1 1 0;
-  min-width: 0;
+  min-width: 30px;
   min-height: 28px;
   padding: 2px 0;
   font: inherit;
@@ -4418,4 +4440,55 @@ button {
 
 .joy-sens-btn.on {
   background: #ffe066;
+}
+
+/* 조작 방식 고르기 */
+.control-mode {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  touch-action: manipulation;
+}
+
+.control-mode-dock {
+  grid-area: mode;
+}
+
+.control-mode-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.control-mode-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 30px;
+  padding: 2px 2px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  background: #fff;
+  border: 2px solid var(--border);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.control-mode-btn.on {
+  background: #ffe066;
+}
+
+.control-mode-lobby {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.control-mode-lobby .picker-label {
+  margin: 0;
 }

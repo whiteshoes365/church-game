@@ -2044,6 +2044,61 @@ async function verifyFloorMarks() {
   const mid = (floor.FLOOR_GRID - 1) / 2;
   assert(floor.isLetterCell('X', mid, mid) === true && floor.isLetterCell('O', mid, mid) === false, 'X 는 가운데가 차 있고 O 는 가운데가 비어 있음');
 
+  // 조작 방식 + 지도 끌기 계산 (client/src/controlMode.ts)
+  const cm = await loadClientTs('client/src/controlMode.ts');
+  assert(cm.DEFAULT_CONTROL_MODE === 'both', '조작 방식 기본값은 함께 쓰기');
+  assert(cm.normalizeControlMode('stick') === 'stick' && cm.normalizeControlMode('drag') === 'drag' && cm.normalizeControlMode('zzz') === 'both' && cm.normalizeControlMode(null) === 'both', '조작 방식 값 정리');
+  assert(cm.usesJoystick('stick') && cm.usesJoystick('both') && !cm.usesJoystick('drag'), '조이스틱은 drag 방식에서만 숨김');
+  assert(cm.usesMapDrag('drag') && cm.usesMapDrag('both') && !cm.usesMapDrag('stick'), '지도 끌기는 stick 방식에서만 꺼짐');
+  assert(!cm.isDragMove(3, 4) && cm.isDragMove(10, 0) && cm.isDragMove(8, 8), '짧은 움직임은 탭, 10px 이상은 드래그');
+  const rect = { left: 10, top: 20, width: 320, height: 200 };
+  const wb = { xmin: -8, xmax: 8, zmin: -1, zmax: 9 };
+  const wc = cm.mapPointToWorld(rect, wb, 170, 120);
+  assert(Math.abs(wc.x) < 1e-9 && Math.abs(wc.z - 4) < 1e-9, '지도 한가운데 = 월드 가운데');
+  const wo = cm.mapPointToWorld(rect, wb, -500, 9999);
+  assert(wo.x === wb.xmin && wo.z === wb.zmax, '지도 밖 손가락은 가장자리로 자름');
+  const near0 = cm.steerDir({ x: 0, z: 0 }, { x: 0.1, z: 0.05 });
+  assert(near0.x === 0 && near0.z === 0, '목표에 가까우면 멈춤');
+  const far = cm.steerDir({ x: 0, z: 0 }, { x: 3, z: 4 });
+  assert(Math.abs(Math.hypot(far.x, far.z) - 1) < 1e-9 && Math.abs(far.x - 0.6) < 1e-9, '멀면 최고 속도로 목표 쪽');
+  const half = cm.steerDir({ x: 0, z: 0 }, { x: 0.6, z: 0 });
+  assert(half.x > 0.3 && half.x < 0.9 && half.z === 0, '가까워지면 서서히 느려짐');
+  const st = cm.newInputState();
+  st.joy = { x: 1, z: 0 }; st.joyAt = 100; st.map = { x: 0, z: 5 }; st.mapAt = 200;
+  const me = { x: 0, z: 0 };
+  assert(cm.chooseDir(st, 'both', me).z > 0.9 && cm.chooseDir(st, 'both', me).x === 0, '함께 쓰기: 나중에 닿은 지도 끌기가 이김');
+  st.joyAt = 300;
+  assert(cm.chooseDir(st, 'both', me).x === 1, '함께 쓰기: 나중에 닿은 조이스틱이 이김');
+  assert(cm.chooseDir(st, 'stick', me).x === 1 && cm.chooseDir(st, 'drag', me).z > 0.9, '단일 방식에서는 허용된 입력만 씀');
+  st.joy = { x: 0, z: 0 };
+  assert(cm.chooseDir(st, 'both', me).z > 0.9, '조이스틱을 놓으면 지도 끌기가 이어짐');
+  st.map = null;
+  const idle = cm.chooseDir(st, 'both', me);
+  assert(idle.x === 0 && idle.z === 0, '둘 다 놓으면 멈춤 (속도가 남지 않음)');
+  // 목표까지 따라가기: 위치 갱신이 2틱 늦어도 목표 근처에 서서 흔들리지 않는다
+  {
+    const dt = 0.083;
+    let p = { x: -4, z: 2 };
+    const hist = [p, p];
+    const tgt = { x: 3, z: 5 };
+    let flips = 0, prevSign = 0;
+    for (let i = 0; i < 400; i++) {
+      const seen = hist[0];
+      const d = cm.steerDir(seen, tgt);
+      p = { x: p.x + d.x * WALK_SPEED * dt, z: p.z + d.z * WALK_SPEED * dt };
+      hist.push(p); hist.shift();
+      if (i > 150) { const sg = Math.sign(p.x - tgt.x); if (sg && prevSign && sg !== prevSign) flips++; if (sg) prevSign = sg; }
+    }
+    assert(Math.hypot(p.x - tgt.x, p.z - tgt.z) < 0.5, '지도 끌기: 목표 근처에 도착 (' + p.x.toFixed(2) + ',' + p.z.toFixed(2) + ')');
+    assert(flips <= 2, '지도 끌기: 목표 앞에서 계속 흔들리지 않음 (' + flips + ')');
+  }
+  {
+    const src = fs.readFileSync(path.join(ROOT, 'client/src/pages/PlayerRoom.tsx'), 'utf8');
+    assert(src.includes('ControlModeSelector') && src.split('<ControlModeSelector').length >= 3, '조작 방식 고르기는 대기 화면과 조작판 둘 다에 있음');
+    assert(!/ControlModeSelector|controlMode/.test(fs.readFileSync(path.join(ROOT, 'client/src/pages/DisplayRoom.tsx'), 'utf8')) && !/ControlModeSelector|controlMode/.test(fs.readFileSync(path.join(ROOT, 'client/src/pages/HostRoom.tsx'), 'utf8')), '송출·진행자 화면은 조작 방식과 무관');
+  }
+  log('control mode / map drag math ok (mode normalize, tap vs drag, world coords, steering converge, last-touch priority, release stops)');
+
   // 화면 소스: 바닥 표시는 서버가 보낸 zones 로 그리고, 구역 기본값은 서버 상수와 같아야 한다
   const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
   const zoneLiteral = 'O: { xmin: -7, xmax: -1.5, zmin: 1, zmax: 6.5 },\n  X: { xmin: 1.5, xmax: 7, zmin: 1, zmax: 6.5 },';
