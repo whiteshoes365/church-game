@@ -174,6 +174,44 @@ const JOIN_LOCK_MS = 30000;
 // 없는 방이든 PIN 이 틀렸든 같은 안내를 준다 (방이 있는지 굳이 알려 주지 않는다).
 const JOIN_FAIL_MESSAGE = '방에 들어갈 수 없어요. 선생님이 알려 준 방 PIN 숫자 4자리를 다시 확인해 주세요.';
 
+// ---- 접속 주소별 틀린 횟수 ----
+// 접속(소켓)별 잠금은 새로 접속하면 풀린다. 그래서 같은 주소에서 오는 실패도 따로 센다.
+// 교회 와이파이처럼 아이들 여럿이 한 주소를 같이 쓰므로, 주소 기준은 넉넉하게(20번) 잡는다.
+// 4자리 방 PIN 을 한 주소에서 계속 넣어 맞히려면 하루 가까이 걸리게 하는 정도가 목표다.
+// 주소는 메모리에서 세기만 하고 어디에도 저장하지 않는다. (서버 재시작 때 유지는 다음 단계: DB 표 pin_failures)
+const ADDR_MAX_FAILS = Number(process.env.ADDR_MAX_FAILS) || 20;
+const ADDR_LOCK_MS = 60_000;
+const ADDR_FORGET_MS = 10 * 60_000; // 10분 동안 틀린 적이 없으면 센 것을 잊는다
+const ADDR_LOCK_MESSAGE = '이 와이파이(주소)에서 여러 번 틀렸어요. 1분 뒤에 다시 시도해 주세요.';
+const addrFails = { join: new Map(), host: new Map(), shop: new Map() }; // 종류 -> 주소 -> { count, lockedUntil, lastAt }
+
+function addrEntry(kind, socket, now = Date.now()) {
+  const map = addrFails[kind];
+  if (map.size > 5000) {
+    for (const [a, e] of map) if (e.lockedUntil <= now && now - e.lastAt > ADDR_FORGET_MS) map.delete(a);
+  }
+  let e = map.get(socket.remoteAddr);
+  if (e && e.lockedUntil <= now && now - e.lastAt > ADDR_FORGET_MS) e = null;
+  if (!e) map.set(socket.remoteAddr, (e = { count: 0, lockedUntil: 0, lastAt: now }));
+  return e;
+}
+
+function checkAddrLock(kind, socket) {
+  const now = Date.now();
+  if (addrEntry(kind, socket, now).lockedUntil > now) throw new Error(ADDR_LOCK_MESSAGE);
+}
+
+function bumpAddrFail(kind, socket) {
+  const now = Date.now();
+  const e = addrEntry(kind, socket, now);
+  e.count += 1;
+  e.lastAt = now;
+  if (e.count >= ADDR_MAX_FAILS) {
+    e.count = 0;
+    e.lockedUntil = now + ADDR_LOCK_MS;
+  }
+}
+
 function failJoin(socket) {
   const f = socket.joinFails;
   f.count += 1;
@@ -181,6 +219,7 @@ function failJoin(socket) {
     f.count = 0;
     f.lockedUntil = Date.now() + JOIN_LOCK_MS;
   }
+  bumpAddrFail('join', socket);
   throw new Error(JOIN_FAIL_MESSAGE);
 }
 
@@ -211,11 +250,13 @@ function checkHostAccess(socket, room, msg) {
   if (!supplied) return 'need';
   const now = Date.now();
   if (socket.hostFails.lockedUntil > now) throw new Error(HOST_LOCK_MESSAGE);
+  checkAddrLock('host', socket);
   if (room && msg.hostPassword === room.hostPassword) {
     socket.hostFails.count = 0;
     return 'ok';
   }
   bumpFail(socket.hostFails);
+  bumpAddrFail('host', socket);
   throw new Error(socket.hostFails.lockedUntil > now ? HOST_LOCK_MESSAGE : HOST_FAIL_MESSAGE);
 }
 
@@ -712,6 +753,7 @@ function handleMessage(socket, msg) {
 
     case 'joinRoom': {
       if (socket.joinFails.lockedUntil > Date.now()) throw new Error('방 PIN을 여러 번 틀렸어요. 30초 뒤에 다시 시도해 주세요.');
+      checkAddrLock('join', socket);
       const room = getRoom(msg.roomId);
       if (!msg.deviceId || typeof msg.deviceId !== 'string') throw new Error('기기 정보를 확인할 수 없어요. 새로고침 후 다시 들어와 주세요.');
       // 이미 이 방에 들어와 있던 기기(새로고침·재접속)는 PIN 을 다시 묻지 않는다.
@@ -884,6 +926,7 @@ function handleMessage(socket, msg) {
     // 홈 화면 상점 입장: 반 코드 + 닉네임 + 이 기기가 그 닉네임의 주인인지 확인.
     case 'shopLogin': {
       if (socket.shopFails.lockedUntil > Date.now()) throw new Error('여러 번 틀렸어요. 30초 뒤에 다시 시도해 주세요.');
+      checkAddrLock('shop', socket);
       socket.shopAuth = null;
       try {
         const who = verifyNicknameOwner(msg.code, { nickname: msg.nickname, deviceId: msg.deviceId });
@@ -892,6 +935,7 @@ function handleMessage(socket, msg) {
         send(socket, 'shopReady', { code: who.code, nickname: who.nickname });
       } catch (err) {
         bumpFail(socket.shopFails);
+        bumpAddrFail('shop', socket);
         throw err;
       }
       break;
