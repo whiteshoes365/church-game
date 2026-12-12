@@ -8,6 +8,7 @@
 // - 아래 두 환경 변수가 있을 때만 켜진다. 없으면 지금 서비스는 예전과 똑같이 움직인다.
 //     PLATFORM_SUPABASE_URL                 공개용 프로젝트 주소
 //     PLATFORM_SUPABASE_SERVICE_ROLE_KEY    서버 전용 비밀 키 (로그·파일에 절대 쓰지 않음)
+//     PLATFORM_SUPABASE_PUBLISHABLE_KEY     브라우저 로그인용 공개 키 (비밀 아님, 로그인 화면이 씀)
 // - church_platform 스키마는 Supabase 화면의 Settings → API → Exposed schemas 에 추가해야 서버가 읽을 수 있다.
 //   (anon/authenticated 권한은 막혀 있으므로 노출해도 브라우저는 못 읽는다.)
 
@@ -17,6 +18,7 @@ const MAX_STUDENTS_PER_ADD = 100;
 const TOKEN_CACHE_MS = 60_000;
 
 export const PLATFORM_MESSAGES = new Set([
+  'platformConfig',
   'teacherAuth',
   'teacherLogout',
   'churchCreate',
@@ -174,6 +176,13 @@ async function sendSession(socket, send) {
 
 // index.js 가 PLATFORM_MESSAGES 에 있는 메시지를 여기로 보낸다 (비동기, 같은 접속의 순서는 지킴).
 export async function handlePlatformMessage(socket, msg, send) {
+  if (msg.type === 'platformConfig') {
+    // 로그인 화면이 쓸 공개 정보만 보낸다 (비밀 키는 절대 보내지 않음).
+    const publishableKey = String(process.env.PLATFORM_SUPABASE_PUBLISHABLE_KEY || '');
+    const enabled = platformEnabled() && Boolean(publishableKey);
+    send(socket, 'platformConfig', enabled ? { enabled, url: baseUrl(), publishableKey } : { enabled: false });
+    return;
+  }
   if (!platformEnabled()) throw new PlatformError('선생님 로그인은 아직 준비 중이에요.');
   switch (msg.type) {
     case 'teacherAuth': {

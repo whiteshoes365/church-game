@@ -192,13 +192,22 @@ try {
   const c0 = await client(off.port);
   const r0 = await call(c0, 'teacherAuth', { accessToken: 'tok-a' }, 'teacherSession');
   assert(r0.type === 'error' && /준비 중/.test(r0.message), `설정이 없으면 선생님 로그인은 준비 중 안내: ${r0.message}`);
+  const cfg0 = await call(c0, 'platformConfig', {}, 'platformConfig');
+  assert(cfg0.enabled === false && !('publishableKey' in cfg0), '설정이 없으면 로그인 화면에 "꺼짐"만 알림');
   const bank = await call(c0, 'getQuestionBank', {}, 'questionBank');
   assert(bank.type === 'questionBank', '예전 기능(문제 은행)은 그대로 응답');
   c0.ws.close();
 
   console.log('2) 로그인 확인');
-  on = await startServer({ PLATFORM_SUPABASE_URL: FAKE_URL, PLATFORM_SUPABASE_SERVICE_ROLE_KEY: FAKE_KEY });
+  on = await startServer({
+    PLATFORM_SUPABASE_URL: FAKE_URL,
+    PLATFORM_SUPABASE_SERVICE_ROLE_KEY: FAKE_KEY,
+    PLATFORM_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fake',
+  });
   const a = await client(on.port);
+  const cfg = await call(a, 'platformConfig', {}, 'platformConfig');
+  assert(cfg.enabled === true && cfg.url === FAKE_URL && cfg.publishableKey === 'sb_publishable_fake', '로그인 화면에는 주소와 공개 키만 보냄');
+  assert(!JSON.stringify(cfg).includes(FAKE_KEY), '로그인 화면에 비밀 키는 절대 보내지 않음');
   const b = await client(on.port);
   const anon = await client(on.port);
   let r = await call(a, 'teacherAuth', { accessToken: 'tok-wrong' }, 'teacherSession');

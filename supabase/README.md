@@ -28,6 +28,7 @@ Data API로 쓰려면 대시보드 Settings → API → Exposed schemas에 `chur
 - 서버 설정(환경 변수, 둘 다 있을 때만 켜짐):
   - `PLATFORM_SUPABASE_URL`: 공개용 프로젝트 주소
   - `PLATFORM_SUPABASE_SERVICE_ROLE_KEY`: 공개용 프로젝트의 서버 전용 비밀 키 (깃에 넣지 말 것, 로그에 찍지 말 것)
+  - `PLATFORM_SUPABASE_PUBLISHABLE_KEY`: 브라우저 로그인용 공개 키 (비밀 아님). 셋 다 있어야 `/teacher` 로그인 화면이 켜진다.
 - Supabase 화면에서 할 일:
   1. Settings → API → Exposed schemas 에 `church_platform` 추가 (anon/authenticated 권한은 막혀 있어 브라우저는 그래도 못 읽음)
   2. Authentication → URL Configuration 에 게임 주소를 Site URL / Redirect URL 로 등록 (이메일 로그인 링크가 돌아올 곳)

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { PlayerJoin } from './pages/PlayerJoin';
 import { PlayerRooms } from './pages/PlayerRooms';
@@ -12,6 +13,8 @@ import { DisplayRoom } from './pages/DisplayRoom';
 import { RemoteRoom } from './pages/RemoteRoom';
 import { Legal } from './pages/Legal';
 import { QuestionReview } from './pages/QuestionReview';
+// 선생님 로그인 화면은 로그인 도구(Supabase)가 커서, 그 화면을 열 때만 따로 불러온다 (학생 화면은 가볍게).
+const TeacherHome = lazy(() => import('./pages/TeacherHome').then((m) => ({ default: m.TeacherHome })));
 import { ServerWakeNotice } from './components/ServerWakeNotice';
 
 export default function App() {
@@ -33,6 +36,7 @@ export default function App() {
       <Route path="/remote/pair/:pairCode" element={<RemoteRoom />} />
       <Route path="/remote/:codeOrId" element={<RemoteRoom />} />
       <Route path="/review" element={<QuestionReview />} />
+      <Route path="/teacher" element={<Suspense fallback={null}><TeacherHome /></Suspense>} />
       <Route path="/privacy" element={<Legal tab="privacy" />} />
       <Route path="/terms" element={<Legal tab="terms" />} />
       <Route path="*" element={<Navigate to="/" replace />} />
