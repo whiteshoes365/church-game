@@ -207,8 +207,9 @@ function loadGroupFile(code) {
 
 function saveGroup(group) {
   cache.set(group.code, group);
+  missing.delete(group.code);
   if (supabaseRecords.supabaseEnabled()) {
-    supabaseRecords.saveClass(group);
+    scheduleSave(group);
     return;
   }
   saveGroupFile(group);
@@ -216,6 +217,11 @@ function saveGroup(group) {
 
 function loadGroup(code) {
   if (cache.has(code)) return cache.get(code);
+  if (supabaseRecords.supabaseEnabled()) {
+    // 방금 비동기로 "없음"을 확인한 코드면 다시 묻지 않는다 (서버를 멈추는 동기 요청을 피함).
+    const seen = missing.get(code);
+    if (seen && Date.now() - seen < MISSING_TTL_MS) return null;
+  }
   const raw = supabaseRecords.supabaseEnabled()
     ? supabaseRecords.loadClass(code)
     : loadGroupFile(code);
@@ -223,6 +229,127 @@ function loadGroup(code) {
   const group = normalizeLoadedGroup(raw);
   cache.set(code, group);
   return group;
+}
+
+// ---- Supabase 쓰기: 뒤에서 차례로 저장 (write-behind) ----
+// 예전에는 출석·달란트가 바뀔 때마다 저장이 끝날 때까지 서버 전체가 멈췄다(최대 20초).
+// 이제는 메모리(cache)를 먼저 바꾸고 바로 응답하며, 저장은 반마다 한 줄로 서서 뒤에서 한다.
+// - 같은 반에 저장이 몰리면 마지막 내용 한 번으로 합친다.
+// - 실패하면 잠시 쉬었다 다시 시도하고, 그래도 안 되면 로그를 남긴 뒤 다음 변경 때 또 시도한다.
+// - 서버가 꺼질 때는 flushPendingSaves() 로 남은 저장을 마저 보낸다.
+const SAVE_RETRY_DELAYS_MS = [500, 2000, 5000];
+const pendingSaves = new Map(); // code -> { group, dirty, running: Promise | null, lastError }
+
+function scheduleSave(group) {
+  let entry = pendingSaves.get(group.code);
+  if (!entry) {
+    entry = { group, dirty: false, running: null, lastError: null };
+    pendingSaves.set(group.code, entry);
+  }
+  entry.group = group;
+  entry.dirty = true;
+  if (!entry.running) entry.running = runSaves(group.code, entry);
+}
+
+async function runSaves(code, entry) {
+  try {
+    while (entry.dirty) {
+      entry.dirty = false;
+      let ok = false;
+      for (let attempt = 0; attempt <= SAVE_RETRY_DELAYS_MS.length; attempt += 1) {
+        try {
+          await supabaseRecords.saveClassAsync(entry.group);
+          ok = true;
+          entry.lastError = null;
+          break;
+        } catch (err) {
+          entry.lastError = err;
+          if (entry.dirty) break; // 그새 새 변경이 왔으면 그 내용으로 바로 다시 보낸다
+          const wait = SAVE_RETRY_DELAYS_MS[attempt];
+          if (wait === undefined) break;
+          await new Promise((r) => setTimeout(r, saveRetryScale * wait));
+        }
+      }
+      if (!ok && !entry.dirty) {
+        console.error(`[records] 반 "${code}" 저장 실패, 다음 변경 때 다시 시도: ${entry.lastError?.message || entry.lastError}`);
+      }
+    }
+  } finally {
+    entry.running = null;
+    if (!entry.dirty && !entry.lastError) pendingSaves.delete(code);
+  }
+}
+
+let saveRetryScale = 1;
+// 검증 스크립트용: 재시도 대기 시간을 줄인다.
+export function _setSaveRetryScale(scale) {
+  saveRetryScale = scale;
+}
+
+// 아직 보내지 못한 저장을 모두 보낸다. 실패해 남은 반 코드 목록을 돌려준다.
+export async function flushPendingSaves({ timeoutMs = 15000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    for (const [code, entry] of pendingSaves) {
+      if (!entry.running && entry.lastError) {
+        entry.dirty = true; // 실패로 남아 있던 반도 한 번 더
+        entry.lastError = null;
+        entry.running = runSaves(code, entry);
+      }
+    }
+    const running = [...pendingSaves.values()].map((e) => e.running).filter(Boolean);
+    if (running.length === 0) break;
+    await Promise.race([Promise.all(running), new Promise((r) => setTimeout(r, Math.max(0, deadline - Date.now())))]);
+  }
+  return [...pendingSaves.entries()].filter(([, e]) => e.running || e.lastError || e.dirty).map(([c]) => c);
+}
+
+export function pendingSaveCount() {
+  return pendingSaves.size;
+}
+
+// ---- Supabase 읽기: 미리 불러오기 ----
+// 메시지를 처리하기 전에 그 메시지가 쓸 반 기록을 비동기로 cache 에 올려 둔다.
+// 그러면 뒤이은 동기 처리(openGroup 등)는 cache 만 보고 끝난다.
+const MISSING_TTL_MS = 30_000;
+const missing = new Map(); // code -> 없다고 확인한 시각
+const preloading = new Map(); // code -> Promise
+
+export function needsPreload(code) {
+  if (!supabaseRecords.supabaseEnabled()) return false;
+  let c;
+  try {
+    c = normalizeCode(code);
+  } catch {
+    return false; // 형식이 틀린 코드는 동기 처리에서 바로 오류가 난다
+  }
+  if (cache.has(c)) return false;
+  const seen = missing.get(c);
+  return !(seen && Date.now() - seen < MISSING_TTL_MS);
+}
+
+export function preloadGroup(code) {
+  const c = normalizeCode(code);
+  if (preloading.has(c)) return preloading.get(c);
+  const p = (async () => {
+    try {
+      const raw = await supabaseRecords.loadClassAsync(c);
+      if (cache.has(c)) return; // 그새 다른 경로로 올라왔으면 그대로 둔다
+      if (!raw) {
+        missing.set(c, Date.now());
+        return;
+      }
+      missing.delete(c);
+      cache.set(c, normalizeLoadedGroup(raw));
+    } catch (err) {
+      // 미리 불러오기에 실패하면 원래대로 동기 읽기가 한 번 시도한다.
+      console.error(`[records] 반 "${c}" 미리 불러오기 실패: ${err.message}`);
+    } finally {
+      preloading.delete(c);
+    }
+  })();
+  preloading.set(c, p);
+  return p;
 }
 
 export function groupExists(code) {
@@ -813,4 +940,5 @@ export function arkChooseFollow(code, key, speciesId, { now = Date.now() } = {})
 // 테스트용: 메모리 캐시 비우기 (파일에서 다시 읽는지 확인할 때)
 export function _clearCache() {
   cache.clear();
+  missing.clear();
 }

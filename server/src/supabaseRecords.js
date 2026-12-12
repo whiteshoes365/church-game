@@ -67,6 +67,72 @@ export function request({ method, path, body }) {
   }
 }
 
+// ---- 비동기 요청 (서버를 멈추지 않음) ----
+// 위의 request() 는 응답이 올 때까지 서버 전체가 멈춘다(최대 20초). 그래서 반 기록을 읽고 쓰는
+// 일상적인 경로는 아래 requestAsync() 를 쓰고, request() 는 드문 경로(문제 신고 등)에만 남긴다.
+function headersFor(key) {
+  const headers = {
+    apikey: key,
+    'Content-Type': 'application/json',
+    'Accept-Profile': 'church_game',
+    'Content-Profile': 'church_game',
+    Prefer: 'return=representation,resolution=merge-duplicates',
+  };
+  if (typeof key === 'string' && key.startsWith('eyJ')) headers.Authorization = 'Bearer ' + key;
+  return headers;
+}
+
+export async function requestAsync({ method, path, body, timeoutMs = 20000 }) {
+  const base = String(process.env.SUPABASE_URL || '').replace(/\/$/, '');
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!base || !key) throw new Error('Supabase 설정이 없어요.');
+  let res;
+  try {
+    res = await fetch(`${base}/rest/v1/${path}`, {
+      method,
+      headers: headersFor(key),
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    throw new Error(`반 기록 저장소에 연결하지 못했어요: ${err?.name === 'TimeoutError' ? '시간 초과' : err?.message || err}`);
+  }
+  const text = await res.text();
+  if (!res.ok) throw new Error(`반 기록 저장소 오류 (HTTP ${res.status}).`);
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function classRow(group) {
+  const weeklyCap = Number(group.settings?.weeklyCap);
+  return {
+    code: group.code,
+    pin_hash: group.pinHash,
+    pin_salt: group.pinSalt,
+    weekly_cap: Number.isFinite(weeklyCap) ? weeklyCap : 20,
+    created_at: group.createdAt ? new Date(group.createdAt).toISOString() : new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    data: group,
+  };
+}
+
+export async function loadClassAsync(code) {
+  const rows = await requestAsync({
+    method: 'GET',
+    path: `classes?code=eq.${encodeURIComponent(code)}&select=data`,
+  });
+  return Array.isArray(rows) && rows[0] ? rows[0].data : null;
+}
+
+export async function saveClassAsync(group) {
+  // 보내는 순간의 내용을 그대로 직렬화한다. 그 뒤에 바뀐 내용은 다음 저장에 실린다.
+  await requestAsync({ method: 'POST', path: 'classes?on_conflict=code', body: [classRow(group)] });
+}
+
 export function loadClass(code) {
   const rows = request({
     method: 'GET',
@@ -76,22 +142,7 @@ export function loadClass(code) {
 }
 
 export function saveClass(group) {
-  const weeklyCap = Number(group.settings?.weeklyCap);
-  request({
-    method: 'POST',
-    path: 'classes?on_conflict=code',
-    body: [
-      {
-        code: group.code,
-        pin_hash: group.pinHash,
-        pin_salt: group.pinSalt,
-        weekly_cap: Number.isFinite(weeklyCap) ? weeklyCap : 20,
-        created_at: group.createdAt ? new Date(group.createdAt).toISOString() : new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        data: group,
-      },
-    ],
-  });
+  request({ method: 'POST', path: 'classes?on_conflict=code', body: [classRow(group)] });
 }
 
 export function deleteClass(code) {

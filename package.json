@@ -13,6 +13,8 @@
     "add-week": "node scripts/add-week.mjs",
     "build": "npm install --include=dev && npm run build -w client",
     "verify": "node verify/verify.mjs",
+    "verify:async": "node scripts/verify-async-records.mjs",
+    "verify:platform": "node scripts/verify-platform.mjs",
     "start": "node server/src/index.js",
     "verify:remote": "node verify/verify.mjs",
     "gen-gemini": "node scripts/gen-questions-gemini.mjs",

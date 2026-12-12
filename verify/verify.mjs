@@ -58,9 +58,10 @@ function opposite(answer) {
 }
 
 class Client {
-  constructor(name) {
+  // addr: 테스트용 접속 주소(x-forwarded-for). 주소별 잠금 확인에 쓴다.
+  constructor(name, { addr } = {}) {
     this.name = name;
-    this.socket = new WebSocket(WS_URL);
+    this.socket = new WebSocket(WS_URL, addr ? { headers: { 'x-forwarded-for': addr } } : undefined);
     this.buffer = [];
     this.waiters = [];
     this.socket.on('message', (raw) => {
@@ -1454,6 +1455,47 @@ async function main() {
     const reopened = await teacher.waitFor('roomState', (m) => m.room.id === tRoomId);
     assert(reopened.room.hostPassword === autoHostPw && reopened.room.pin === TEST_ROOM_PIN, '호스트 키로는 잠금 중에도 열리고 PIN·비밀번호를 둘 다 받음');
     hostPw.close();
+
+    // --- 같은 주소(와이파이)에서 접속을 새로 만들어 가며 틀려도 잠긴다 ---
+    // 접속당 4번씩(접속 잠금 전) 5번 새로 접속해 20번 틀리면 그 주소가 1분 잠긴다.
+    const ADDR_A = '203.0.113.7';
+    const ADDR_B = '203.0.113.8';
+    for (let i = 0; i < 5; i++) {
+      const c = new Client(`addr-host-${i}`, { addr: ADDR_A });
+      await c.ready();
+      for (let n = 1; n <= 4; n++) {
+        const m = await hostFail(c, { roomId: tRoomId, hostPassword: `addr${i}${n}00` });
+        if (i === 4 && n === 4) break;
+        assert(m === wrongHostMsg, `주소 잠금 전 ${i * 4 + n}번째 오답은 일반 안내`);
+      }
+      c.close();
+    }
+    const addrNext = new Client('addr-host-next', { addr: ADDR_A });
+    await addrNext.ready();
+    const addrLockMsg = await hostFail(addrNext, { roomId: tRoomId, hostPassword: autoHostPw });
+    assert(/와이파이\(주소\)/.test(addrLockMsg) && /1분/.test(addrLockMsg), `새로 접속해도 같은 주소는 잠김(맞는 비밀번호도): ${addrLockMsg}`);
+    const addrOther = new Client('addr-host-other', { addr: ADDR_B });
+    await addrOther.ready();
+    addrOther.send('hostOpenRoom', { roomId: tRoomId, hostPassword: autoHostPw });
+    assert((await addrOther.waitFor('roomState', (m) => m.room.id === tRoomId)).room.hostPassword === autoHostPw, '다른 주소는 잠기지 않음');
+    // 방 입장 PIN 도 주소별로 센다 (진행자 비밀번호와 따로 센다)
+    const joinFail = async (client, pin) => {
+      client.buffer = client.buffer.filter((m) => m.type !== 'error');
+      client.send('joinRoom', { pin, roomId: tRoomId, deviceId: `${client.name}-dev`, nickname: '주소확인' });
+      return (await client.waitFor('error')).message;
+    };
+    const joinWrongMsg = await joinFail(addrNext, '0000');
+    assert(!/와이파이/.test(joinWrongMsg), `입장 PIN 은 진행자 비밀번호 잠금과 따로 셈: ${joinWrongMsg}`);
+    for (let i = 0; i < 5; i++) {
+      const c = new Client(`addr-join-${i}`, { addr: ADDR_A });
+      await c.ready();
+      for (let n = i === 0 ? 2 : 1; n <= 4; n++) await joinFail(c, `00${i}${n}`);
+      c.close();
+    }
+    const joinLocked = new Client('addr-join-next', { addr: ADDR_A });
+    await joinLocked.ready();
+    assert((await joinFail(joinLocked, TEST_ROOM_PIN)) === addrLockMsg, '입장 PIN 도 같은 주소에서 20번 틀리면 맞는 PIN 까지 1분 잠김');
+    for (const c of [addrNext, addrOther, joinLocked]) c.close();
 
     // 틀린 PIN 으로는 다른 방을 이 반에 연결할 수 없음
     stranger.send('createRoom', { pin: TEST_ROOM_PIN, churchId: tChurch.church.id, title: '몰래방', groupCode, groupPin: '1111' });

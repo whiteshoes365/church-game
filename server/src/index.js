@@ -71,7 +71,11 @@ import {
   buyItem,
   equipItem,
   verifyNicknameOwner,
+  needsPreload,
+  preloadGroup,
+  flushPendingSaves,
 } from './records.js';
+import { PLATFORM_MESSAGES, handlePlatformMessage } from './platform.js';
 
 const PORT = Number(process.env.PORT) || 8787;
 // 난이도별 { total, bible, season, … } — 방 만들기 화면(호스트·송출 PC)이 실제 은행 개수를 보여 준다.
@@ -171,6 +175,44 @@ const JOIN_LOCK_MS = 30000;
 // 없는 방이든 PIN 이 틀렸든 같은 안내를 준다 (방이 있는지 굳이 알려 주지 않는다).
 const JOIN_FAIL_MESSAGE = '방에 들어갈 수 없어요. 선생님이 알려 준 방 PIN 숫자 4자리를 다시 확인해 주세요.';
 
+// ---- 접속 주소별 틀린 횟수 ----
+// 접속(소켓)별 잠금은 새로 접속하면 풀린다. 그래서 같은 주소에서 오는 실패도 따로 센다.
+// 교회 와이파이처럼 아이들 여럿이 한 주소를 같이 쓰므로, 주소 기준은 넉넉하게(20번) 잡는다.
+// 4자리 방 PIN 을 한 주소에서 계속 넣어 맞히려면 하루 가까이 걸리게 하는 정도가 목표다.
+// 주소는 메모리에서 세기만 하고 어디에도 저장하지 않는다. (서버 재시작 때 유지는 다음 단계: DB 표 pin_failures)
+const ADDR_MAX_FAILS = Number(process.env.ADDR_MAX_FAILS) || 20;
+const ADDR_LOCK_MS = 60_000;
+const ADDR_FORGET_MS = 10 * 60_000; // 10분 동안 틀린 적이 없으면 센 것을 잊는다
+const ADDR_LOCK_MESSAGE = '이 와이파이(주소)에서 여러 번 틀렸어요. 1분 뒤에 다시 시도해 주세요.';
+const addrFails = { join: new Map(), host: new Map(), shop: new Map() }; // 종류 -> 주소 -> { count, lockedUntil, lastAt }
+
+function addrEntry(kind, socket, now = Date.now()) {
+  const map = addrFails[kind];
+  if (map.size > 5000) {
+    for (const [a, e] of map) if (e.lockedUntil <= now && now - e.lastAt > ADDR_FORGET_MS) map.delete(a);
+  }
+  let e = map.get(socket.remoteAddr);
+  if (e && e.lockedUntil <= now && now - e.lastAt > ADDR_FORGET_MS) e = null;
+  if (!e) map.set(socket.remoteAddr, (e = { count: 0, lockedUntil: 0, lastAt: now }));
+  return e;
+}
+
+function checkAddrLock(kind, socket) {
+  const now = Date.now();
+  if (addrEntry(kind, socket, now).lockedUntil > now) throw new Error(ADDR_LOCK_MESSAGE);
+}
+
+function bumpAddrFail(kind, socket) {
+  const now = Date.now();
+  const e = addrEntry(kind, socket, now);
+  e.count += 1;
+  e.lastAt = now;
+  if (e.count >= ADDR_MAX_FAILS) {
+    e.count = 0;
+    e.lockedUntil = now + ADDR_LOCK_MS;
+  }
+}
+
 function failJoin(socket) {
   const f = socket.joinFails;
   f.count += 1;
@@ -178,6 +220,7 @@ function failJoin(socket) {
     f.count = 0;
     f.lockedUntil = Date.now() + JOIN_LOCK_MS;
   }
+  bumpAddrFail('join', socket);
   throw new Error(JOIN_FAIL_MESSAGE);
 }
 
@@ -208,11 +251,13 @@ function checkHostAccess(socket, room, msg) {
   if (!supplied) return 'need';
   const now = Date.now();
   if (socket.hostFails.lockedUntil > now) throw new Error(HOST_LOCK_MESSAGE);
+  checkAddrLock('host', socket);
   if (room && msg.hostPassword === room.hostPassword) {
     socket.hostFails.count = 0;
     return 'ok';
   }
   bumpFail(socket.hostFails);
+  bumpAddrFail('host', socket);
   throw new Error(socket.hostFails.lockedUntil > now ? HOST_LOCK_MESSAGE : HOST_FAIL_MESSAGE);
 }
 
@@ -469,11 +514,35 @@ wss.on('connection', (socket, req) => {
       send(socket, 'error', { message: '잘못된 메시지예요.' });
       return;
     }
-    try {
-      handleMessage(socket, msg);
-    } catch (err) {
-      send(socket, 'error', { message: err.message || '오류가 발생했어요.' });
+    // 선생님 로그인·명부 메시지는 공개용 저장소에 묻고 답해야 해서 비동기로 처리한다.
+    const isPlatform = PLATFORM_MESSAGES.has(msg?.type);
+    const run = isPlatform
+      ? () =>
+          handlePlatformMessage(socket, msg, send).catch((err) => {
+            send(socket, 'error', { message: err.message || '오류가 발생했어요.', for: msg.type });
+          })
+      : () => {
+          try {
+            handleMessage(socket, msg);
+          } catch (err) {
+            send(socket, 'error', { message: err.message || '오류가 발생했어요.' });
+          }
+        };
+    // 이 메시지가 아직 메모리에 없는 반 기록을 쓰면, 먼저 비동기로 불러온 뒤 처리한다.
+    // 같은 접속의 메시지 순서를 지키려고, 앞에 기다리는 메시지가 있으면 그 뒤에 줄을 선다.
+    const codes = isPlatform ? [] : groupCodesOf(msg).filter(needsPreload);
+    if (codes.length === 0 && !socket.waiting && !isPlatform) {
+      run();
+      return;
     }
+    socket.waiting = (socket.waiting || 0) + 1;
+    socket.queue = (socket.queue || Promise.resolve())
+      .then(() => Promise.all(codes.map((c) => preloadGroup(c))))
+      .catch(() => {})
+      .then(run)
+      .finally(() => {
+        socket.waiting -= 1;
+      });
   });
 
   socket.on('close', () => {
@@ -498,6 +567,15 @@ wss.on('connection', (socket, req) => {
     for (const r of touched) broadcastRoom(r);
   });
 });
+
+// 반 기록(교사 PIN 반 코드)을 처음 여는 메시지들. 여기서 나온 코드만 미리 불러온다.
+const GROUP_CODE_MESSAGES = new Set(['groupOpen', 'linkGroup', 'shopLogin', 'groupAdjust', 'groupSettings', 'groupReleaseNickname', 'groupMarkAttendance']);
+function groupCodesOf(msg) {
+  const out = [];
+  if (msg && GROUP_CODE_MESSAGES.has(msg.type) && typeof msg.code === 'string' && msg.code) out.push(msg.code);
+  if (msg && msg.type === 'createRoom' && typeof msg.groupCode === 'string' && msg.groupCode) out.push(msg.groupCode);
+  return out;
+}
 
 function handleMessage(socket, msg) {
   switch (msg.type) {
@@ -683,6 +761,7 @@ function handleMessage(socket, msg) {
 
     case 'joinRoom': {
       if (socket.joinFails.lockedUntil > Date.now()) throw new Error('방 PIN을 여러 번 틀렸어요. 30초 뒤에 다시 시도해 주세요.');
+      checkAddrLock('join', socket);
       const room = getRoom(msg.roomId);
       if (!msg.deviceId || typeof msg.deviceId !== 'string') throw new Error('기기 정보를 확인할 수 없어요. 새로고침 후 다시 들어와 주세요.');
       // 이미 이 방에 들어와 있던 기기(새로고침·재접속)는 PIN 을 다시 묻지 않는다.
@@ -855,6 +934,7 @@ function handleMessage(socket, msg) {
     // 홈 화면 상점 입장: 반 코드 + 닉네임 + 이 기기가 그 닉네임의 주인인지 확인.
     case 'shopLogin': {
       if (socket.shopFails.lockedUntil > Date.now()) throw new Error('여러 번 틀렸어요. 30초 뒤에 다시 시도해 주세요.');
+      checkAddrLock('shop', socket);
       socket.shopAuth = null;
       try {
         const who = verifyNicknameOwner(msg.code, { nickname: msg.nickname, deviceId: msg.deviceId });
@@ -863,6 +943,7 @@ function handleMessage(socket, msg) {
         send(socket, 'shopReady', { code: who.code, nickname: who.nickname });
       } catch (err) {
         bumpFail(socket.shopFails);
+        bumpAddrFail('shop', socket);
         throw err;
       }
       break;
@@ -1023,5 +1104,22 @@ function requireHostRoom(socket, roomId) {
   if (!room.hostSockets.has(socket)) throw new Error('호스트만 사용할 수 있어요.');
   return room;
 }
+
+// 서버가 꺼질 때(배포·재시작) 아직 보내지 못한 반 기록 저장을 마저 보내고 끈다.
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`${signal} 받음: 남은 반 기록 저장을 마무리하는 중…`);
+  try {
+    const left = await flushPendingSaves({ timeoutMs: 15000 });
+    if (left.length) console.error(`저장하지 못한 반: ${left.join(', ')}`);
+  } catch (err) {
+    console.error('저장 마무리 중 오류:', err?.message || err);
+  }
+  process.exit(0);
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
 
 console.log(`church-game server listening on ws://localhost:${PORT}`);
