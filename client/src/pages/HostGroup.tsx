@@ -526,7 +526,9 @@ export function HostGroup() {
                         ) : (
                           <span title={m.animals.map(speciesName).join(', ')}>
                             {m.animals.slice(-4).map((a) => (
-                              <ArkAnimalIcon key={a} species={a} size={20} />
+                              <span key={a} className="ark-mini-chip">
+                                <ArkAnimalIcon species={a} size={26} />
+                              </span>
                             ))}
                             <small>{m.animals.length}쌍</small>
                           </span>

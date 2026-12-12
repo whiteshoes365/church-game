@@ -84,10 +84,10 @@ export function ArkTab({ shop, roomId }: { shop: ShopState; roomId?: string }) {
                   <>
                     <div className="ark-note">{s.note}</div>
                     <button
-                      className={`btn btn-sm shop-btn ${following ? 'btn-primary' : ''}`}
+                      className={`btn btn-sm shop-btn ark-follow-btn ${following ? 'btn-primary' : ''}`}
                       onClick={() => gameSocket.send('arkFollow', { roomId, speciesId: following ? null : s.id })}
                     >
-                      {following ? '같이 다니는 중 · 쉬게 하기' : '같이 다니기'}
+                      {following ? '동행 중 · 끄기' : '같이 다니기'}
                     </button>
                   </>
                 ) : (

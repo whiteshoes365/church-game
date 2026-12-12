@@ -6,9 +6,9 @@ import { getMaterial, unitBoxGeometry } from './shared';
 
 // 아바타 옆을 따라다니는 방주 동물 (직접 만든 블록 모양).
 // 캐릭터 기준 왼쪽 옆 땅 위에 서서 통통 뛰고, 캐릭터가 도는 대로 같이 돈다.
-const TARGET_SIZE = 0.62; // 가장 긴 변(키 또는 몸길이)을 이 길이로 맞춘다 (캐릭터 키 약 1.5)
+const TARGET_SIZE = 0.87; // 가장 긴 변(키 또는 몸길이)을 이 길이로 맞춘다 (캐릭터 키 약 1.5, 송출 화면에서 잘 보이게 약 1.4배)
 
-export function ArkAnimal3D({ species, position = [-0.72, 0, 0.12] }: { species: string; position?: [number, number, number] }) {
+export function ArkAnimal3D({ species, position = [-0.92, 0, 0.12] }: { species: string; position?: [number, number, number] }) {
   const boxes = ARK_MODELS[species];
   const hop = useRef<THREE.Group>(null);
   const seed = useRef(Math.random() * Math.PI * 2);
