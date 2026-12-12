@@ -21,3 +21,15 @@ Data API로 쓰려면 대시보드 Settings → API → Exposed schemas에 `chur
 저장 방식: 반 기록은 메모리를 먼저 바꾸고, Supabase 저장은 뒤에서 차례로 보냅니다(같은 반에 몰리면 합치고, 실패하면 다시 시도). 메시지가 아직 안 불러온 반을 쓰면 먼저 비동기로 불러온 뒤 처리하므로 DB 응답을 기다리는 동안 다른 접속이 멈추지 않습니다. 서버가 꺼질 때(SIGTERM) 남은 저장을 마저 보냅니다. 가짜 DB로 확인: `npm run verify:async`.
 
 실제 DB 검사: `npm run verify:supabase` (환경 변수 필요, 끝나면 테스트 행을 지웁니다).
+
+## 공개용 프로젝트 (여러 교회용, 시험 중)
+
+- 공개용은 지금 운영 프로젝트와 **다른** Supabase 프로젝트를 쓴다. `20261212_multi_church_schema.sql` 은 그 시험 프로젝트에만 적용했다. 운영 프로젝트에는 적용하지 않았다.
+- 서버 설정(환경 변수, 둘 다 있을 때만 켜짐):
+  - `PLATFORM_SUPABASE_URL`: 공개용 프로젝트 주소
+  - `PLATFORM_SUPABASE_SERVICE_ROLE_KEY`: 공개용 프로젝트의 서버 전용 비밀 키 (깃에 넣지 말 것, 로그에 찍지 말 것)
+- Supabase 화면에서 할 일:
+  1. Settings → API → Exposed schemas 에 `church_platform` 추가 (anon/authenticated 권한은 막혀 있어 브라우저는 그래도 못 읽음)
+  2. Authentication → URL Configuration 에 게임 주소를 Site URL / Redirect URL 로 등록 (이메일 로그인 링크가 돌아올 곳)
+  3. 구글 로그인은 Google Cloud 에서 OAuth 클라이언트를 만든 뒤 Authentication → Providers → Google 에 등록 (나중 단계)
+- 검사: `npm run verify:platform` (가짜 저장소로 확인, 진짜 Supabase 에 연결하지 않음)

@@ -75,6 +75,7 @@ import {
   preloadGroup,
   flushPendingSaves,
 } from './records.js';
+import { PLATFORM_MESSAGES, handlePlatformMessage } from './platform.js';
 
 const PORT = Number(process.env.PORT) || 8787;
 // 난이도별 { total, bible, season, … } — 방 만들기 화면(호스트·송출 PC)이 실제 은행 개수를 보여 준다.
@@ -513,17 +514,24 @@ wss.on('connection', (socket, req) => {
       send(socket, 'error', { message: '잘못된 메시지예요.' });
       return;
     }
-    const run = () => {
-      try {
-        handleMessage(socket, msg);
-      } catch (err) {
-        send(socket, 'error', { message: err.message || '오류가 발생했어요.' });
-      }
-    };
+    // 선생님 로그인·명부 메시지는 공개용 저장소에 묻고 답해야 해서 비동기로 처리한다.
+    const isPlatform = PLATFORM_MESSAGES.has(msg?.type);
+    const run = isPlatform
+      ? () =>
+          handlePlatformMessage(socket, msg, send).catch((err) => {
+            send(socket, 'error', { message: err.message || '오류가 발생했어요.', for: msg.type });
+          })
+      : () => {
+          try {
+            handleMessage(socket, msg);
+          } catch (err) {
+            send(socket, 'error', { message: err.message || '오류가 발생했어요.' });
+          }
+        };
     // 이 메시지가 아직 메모리에 없는 반 기록을 쓰면, 먼저 비동기로 불러온 뒤 처리한다.
     // 같은 접속의 메시지 순서를 지키려고, 앞에 기다리는 메시지가 있으면 그 뒤에 줄을 선다.
-    const codes = groupCodesOf(msg).filter(needsPreload);
-    if (codes.length === 0 && !socket.waiting) {
+    const codes = isPlatform ? [] : groupCodesOf(msg).filter(needsPreload);
+    if (codes.length === 0 && !socket.waiting && !isPlatform) {
       run();
       return;
     }
