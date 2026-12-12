@@ -10,7 +10,9 @@ import { isWebGLAvailable } from '../three/webgl';
 import type { Gait, GaitStatus, PlayerPosition, RoomSnapshot } from '../protocol';
 import { PlayerMap } from '../components/PlayerMap';
 import { CATEGORY_CLASS, CATEGORY_LABELS } from '../categories';
-import { ShopPanel } from '../components/ShopPanel';
+import { ShopPanel, type ShopTab } from '../components/ShopPanel';
+import { ArkAnimalIcon, ArkEggIcon } from '../components/ArkAnimalIcon';
+import { speciesName } from '../ark';
 import { LegalFooter } from '../components/LegalFooter';
 import { QuestionTimerBar } from '../components/QuestionTimerBar';
 import { questionLeftMs, useQuestionClock } from '../roomTime';
@@ -405,12 +407,12 @@ export function PlayerRoom() {
   const [joined, setJoined] = useState(false);
   const [nickname, setNickname] = useState('');
   const [pin, setPin] = useState(() => (/^\d{4}$/.test(joinState?.pinPrefill ?? '') ? joinState!.pinPrefill! : ''));
-  const [shopOpen, setShopOpen] = useState(false);
+  const [shopOpen, setShopOpen] = useState<ShopTab | null>(null);
   const [avatarConfig, setAvatarConfig] = useState<AvatarConfig>(DEFAULT_AVATAR_CONFIG);
   const avatar = useMemo(() => encodeAvatar(avatarConfig), [avatarConfig]);
   const [error, setError] = useState<string | null>(null);
   const now = useQuestionClock(room);
-  const [attendance, setAttendance] = useState<{ streak: number; streakBonus: number } | null>(null);
+  const [attendance, setAttendance] = useState<AttendanceResult | null>(null);
   const [gait, setGait] = useState<GaitView>(INITIAL_GAIT);
   const webglAvailable = useMemo(() => isWebGLAvailable(), []);
   // 조작 방식 (이 기기에만 저장). 대기 화면과 게임 중 조작판 어디서 바꿔도 같은 값이다.
@@ -606,6 +608,7 @@ export function PlayerRoom() {
                   {attendance.streakBonus > 0 ? ` +${attendance.streakBonus} 달란트` : ''}
                 </span>
               )}
+              {attendance?.ark && <ArkChip ark={attendance.ark} onOpen={me?.recorded ? () => setShopOpen('ark') : undefined} />}
             </div>
           );
         })()}
@@ -772,16 +775,62 @@ export function PlayerRoom() {
         )}
 
         {me?.recorded && (room.status === 'lobby' || room.status === 'finished') && (
-          <button className="btn shop-open-btn" onClick={() => setShopOpen(true)}>
-            <span className="talent-coin" aria-hidden /> 달란트 상점 열기
-          </button>
+          <div className="shop-open-row">
+            <button className="btn shop-open-btn" onClick={() => setShopOpen('shop')}>
+              <span className="talent-coin" aria-hidden /> 달란트 상점
+            </button>
+            <button className="btn shop-open-btn" onClick={() => setShopOpen('ark')}>
+              방주 도감 · 내 기록
+            </button>
+          </div>
         )}
 
         <button className="link-btn" onClick={() => navigate('/')}>
           나가기
         </button>
       </div>
-      {shopOpen && me && roomId && <ShopPanel roomId={roomId} avatarId={me.avatar} onClose={() => setShopOpen(false)} />}
+      {shopOpen && me && roomId && <ShopPanel roomId={roomId} avatarId={me.avatar} initialTab={shopOpen} onClose={() => setShopOpen(null)} />}
     </div>
+  );
+}
+
+type AttendanceResult = {
+  streak: number;
+  streakBonus: number;
+  ark?: {
+    hatched: string[];
+    eggProgress: number;
+    weeksPerEgg: number;
+    weeksToHatch: number;
+    next: string | null;
+    complete: boolean;
+    collectedCount: number;
+  };
+};
+
+// 출석하면 보이는 방주 알 소식: 부화했으면 새 동물, 아니면 알이 몇 주 남았는지
+function ArkChip({ ark, onOpen }: { ark: NonNullable<AttendanceResult['ark']>; onOpen?: () => void }) {
+  const hatched = ark.hatched[ark.hatched.length - 1];
+  const body = hatched ? (
+    <>
+      <ArkAnimalIcon species={hatched} size={22} />
+      <span>알이 부화했어요! {speciesName(hatched)} 한 쌍이 방주에 탔어요</span>
+    </>
+  ) : ark.complete ? (
+    <span>방주 도감을 다 채웠어요!</span>
+  ) : (
+    <>
+      <ArkEggIcon progress={ark.eggProgress} per={ark.weeksPerEgg} size={22} />
+      <span>
+        방주 알 {ark.eggProgress}/{ark.weeksPerEgg} · {ark.weeksToHatch}주 더 오면 부화
+      </span>
+    </>
+  );
+  return onOpen ? (
+    <button type="button" className={`team-chip ark-chip ${hatched ? 'hatched' : ''}`} onClick={onOpen}>
+      {body}
+    </button>
+  ) : (
+    <span className={`team-chip ark-chip ${hatched ? 'hatched' : ''}`}>{body}</span>
   );
 }

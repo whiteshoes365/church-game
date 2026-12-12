@@ -1,3 +1,4 @@
+import { ArkAnimalIcon } from './ArkAnimalIcon';
 import { BODY_COLORS, decodeAvatar, SKIN_TONES, type HatType } from '../avatars';
 
 import type { Cosmetics } from '../protocol';
@@ -169,6 +170,13 @@ function Hat({ type }: { type: HatType }) {
   }
 }
 
+// 따라다니는 방주 동물: 왼쪽 아래 발치에 작게
+function PetBadge({ species }: { species: string }) {
+  return (
+    <ArkAnimalIcon species={species} size={15} x={-1} y={25} />
+  );
+}
+
 export function AvatarIcon({ avatarId, size = 40, cosmetics }: Props) {
   const { skin, body, hat } = decodeAvatar(avatarId);
   const skinColor = SKIN_TONES[skin];
@@ -195,6 +203,7 @@ export function AvatarIcon({ avatarId, size = 40, cosmetics }: Props) {
       {/* hat */}
       {cosmetics?.hat ? <ShopHatIcon id={cosmetics.hat} /> : <Hat type={hatType} />}
       {cosmetics?.extra && <ExtraFrontIcon id={cosmetics.extra} />}
+      {cosmetics?.pet && <PetBadge species={cosmetics.pet} />}
     </svg>
   );
 }

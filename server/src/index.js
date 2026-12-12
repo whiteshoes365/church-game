@@ -66,6 +66,8 @@ import {
   setWeeklyCap,
   nickKey,
   shopState,
+  arkChooseNext,
+  arkChooseFollow,
   buyItem,
   equipItem,
   verifyNicknameOwner,
@@ -334,7 +336,13 @@ function pushGroup(code) {
 function markRoomAttendance(room, player) {
   if (!room.groupCode || !player.recordKey) return null;
   try {
-    return markAttendance(room.groupCode, { nickname: player.nickname, avatar: player.avatar });
+    const result = markAttendance(room.groupCode, { nickname: player.nickname, avatar: player.avatar });
+    // 이번 출석으로 알이 부화했으면 새 동물이 바로 따라다니게
+    const cosmetics = { ...(player.cosmetics || {}) };
+    if (result.pet) cosmetics.pet = result.pet;
+    else delete cosmetics.pet;
+    player.cosmetics = cosmetics;
+    return result;
   } catch (err) {
     console.error('[records] 출석 기록 실패:', err.message);
     return null;
@@ -870,7 +878,7 @@ function handleMessage(socket, msg) {
       const { code, key } = requireShopAccess(socket, msg.roomId);
       const { charged, state } = buyItem(code, key, msg.itemId);
       send(socket, 'shopData', { shop: state, charged, itemId: msg.itemId });
-      syncCosmeticsToRooms(code, key, state.equipped);
+      syncCosmeticsToRooms(code, key, roomCosmetics(state));
       pushGroup(code);
       break;
     }
@@ -879,7 +887,24 @@ function handleMessage(socket, msg) {
       const { code, key } = requireShopAccess(socket, msg.roomId);
       const state = equipItem(code, key, msg.itemId, msg.equip !== false);
       send(socket, 'shopData', { shop: state });
-      syncCosmeticsToRooms(code, key, state.equipped);
+      syncCosmeticsToRooms(code, key, roomCosmetics(state));
+      pushGroup(code);
+      break;
+    }
+
+    // ---- 방주 동물 도감 (상점과 같은 확인: 방 안의 내 캐릭터 또는 홈 화면 닉네임 확인) ----
+    case 'arkNext': {
+      const { code, key } = requireShopAccess(socket, msg.roomId);
+      send(socket, 'shopData', { shop: arkChooseNext(code, key, msg.speciesId) });
+      pushGroup(code);
+      break;
+    }
+
+    case 'arkFollow': {
+      const { code, key } = requireShopAccess(socket, msg.roomId);
+      const state = arkChooseFollow(code, key, msg.speciesId ?? null);
+      send(socket, 'shopData', { shop: state });
+      syncCosmeticsToRooms(code, key, roomCosmetics(state));
       pushGroup(code);
       break;
     }
@@ -966,6 +991,11 @@ function handleMessage(socket, msg) {
     default:
       send(socket, 'error', { message: `알 수 없는 메시지 타입: ${msg.type}` });
   }
+}
+
+// 방 캐릭터에 입힐 꾸미기 = 상점 착용 아이템 + 따라다니는 방주 동물
+function roomCosmetics(state) {
+  return { ...state.equipped, ...(state.pet ? { pet: state.pet } : {}) };
 }
 
 // 상점 접근: 방 안(roomId 있음)이면 그 방의 내 캐릭터, 홈 화면(roomId 없음)이면 shopLogin 으로 확인된 닉네임.

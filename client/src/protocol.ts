@@ -21,6 +21,52 @@ export interface Cosmetics {
   hat?: string;
   outfit?: string;
   extra?: string;
+  pet?: string; // 따라다니는 방주 동물 (ArkSpecies id) — 상점에서 사는 게 아니라 출석으로 태어나요
+}
+
+// ---- 방주 동물 도감 ----
+export interface ArkSpecies {
+  id: string;
+  name: string;
+  note: string;
+}
+
+export interface ArkView {
+  weeksPerEgg: number;
+  attendCount: number;
+  eggProgress: number; // 0 ~ weeksPerEgg-1 (지금 알이 몇 주 자랐는지)
+  weeksToHatch: number;
+  next: string | null; // 지금 알에서 태어날 동물
+  nextChosen: boolean; // 학생이 직접 골랐는지
+  collected: { species: string; week: string | null }[];
+  follow: string | null;
+  complete: boolean;
+}
+
+export interface ClassArk {
+  species: { id: string; owners: number }[];
+  filled: number;
+  total: number;
+}
+
+export interface MemberStats {
+  games: number; // 지금까지 끝까지 함께한 게임 수
+  correct: number; // 지금까지 맞힌 문제 수
+  questions: number; // 지금까지 풀어 본 문제 수
+  perfect: number; // 만점 판 수
+  best: number; // 한 판 최고 점수
+  earned: number; // 지금까지 받은 달란트 (상점에서 쓴 것은 빼지 않음)
+}
+
+export interface MemberRecord {
+  attendCount: number;
+  firstWeek: string | null;
+  firstWeekLabel: string | null;
+  streak: number;
+  badge: { id: string; label: string } | null;
+  presentThisWeek: boolean;
+  stats: MemberStats;
+  history: { at: number; week: string; roomTitle: string; level: Level | null; score: number; total: number }[];
 }
 
 export interface ShopItem {
@@ -41,6 +87,11 @@ export interface ShopState {
   weekEarned: number;
   weekRemaining: number;
   items: ShopItem[];
+  pet: string | null;
+  ark: ArkView;
+  classArk: ClassArk;
+  species: ArkSpecies[];
+  record: MemberRecord;
 }
 
 export interface TeamStanding {
@@ -111,6 +162,9 @@ export interface GroupMember {
   equipped: Cosmetics;
   ownedCount: number;
   claimed: boolean;
+  stats: MemberStats;
+  animals: string[]; // 모은 방주 동물 (태어난 순서)
+  pet: string | null;
 }
 
 export interface LedgerEntry {
@@ -163,6 +217,7 @@ export interface GroupData {
     weeklyCapMax: number;
   };
   settings: { weeklyCap: number };
+  ark: ClassArk & { weeksPerEgg: number };
 }
 
 export interface QuestionSnapshot {

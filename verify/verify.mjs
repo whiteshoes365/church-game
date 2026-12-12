@@ -462,6 +462,101 @@ function verifyRulesUnit() {
   log('rule unit checks ok (unique nickname, attendance-on-enter, weekly cap trim, manual override, no negative balance, shop buy/equip/no double charge)');
 }
 
+// 방주 동물 도감 + 누적 기록 단위 검증 (임시 폴더만 사용, 운영 DB 와 무관)
+function verifyArkUnit() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'church-records-ark-'));
+  process.env.RECORDS_DIR = dir;
+  records._clearCache();
+  const sundays = Array.from({ length: 8 }, (_, i) => Date.parse('2026-09-06T11:00:00+09:00') + i * 7 * 86400000);
+  records.openGroup('방주반', '1234', { create: true });
+  const me = records.claimNickname('방주반', { nickname: '노아', deviceId: 'dev-noah', now: sundays[0] });
+
+  // 클라이언트 그림 데이터와 서버 동물 목록의 id·순서가 같아야 함
+  const clientArk = fs.readFileSync(path.join(ROOT, 'client/src/ark.ts'), 'utf8');
+  const clientIds = [...clientArk.slice(clientArk.indexOf('ARK_SPECIES_INFO: '), clientArk.indexOf('];', clientArk.indexOf('ARK_SPECIES_INFO: '))).matchAll(/id: '([a-z]+)'/g)].map((m) => m[1]);
+  const serverIds = records.shopState('방주반', me.key, { now: sundays[0] }).species.map((s) => s.id);
+  assert(serverIds.length === 12 && clientIds.join() === serverIds.join(), `동물 id 목록 일치: ${clientIds} / ${serverIds}`);
+  for (const id of serverIds) assert(new RegExp(`\\b${id}: \\[`).test(clientArk), `${id} 블록 모양이 있어야 함`);
+
+  // 1~2주: 알이 자라기만 함, 3주째 출석에 부화 (첫 번째 동물 = 비둘기), 바로 따라다님
+  let a = records.markAttendance('방주반', { nickname: '노아', now: sundays[0] });
+  assert(a.ark.hatched.length === 0 && a.ark.eggProgress === 1 && a.ark.weeksToHatch === 2 && a.ark.next === 'dove' && a.pet === null, `1주째 알: ${JSON.stringify(a.ark)}`);
+  a = records.markAttendance('방주반', { nickname: '노아', now: sundays[1] });
+  assert(a.ark.eggProgress === 2 && a.ark.hatched.length === 0, '2주째 알');
+  a = records.markAttendance('방주반', { nickname: '노아', now: sundays[1] + 3600000 });
+  assert(!a.newlyMarked && a.ark.hatched.length === 0 && a.ark.eggProgress === 2, '같은 주 재입장은 알을 키우지 않음');
+  a = records.markAttendance('방주반', { nickname: '노아', now: sundays[2] });
+  assert(a.ark.hatched.join() === 'dove' && a.ark.eggProgress === 0 && a.pet === 'dove' && a.ark.next === 'sheep', `3주째 부화: ${JSON.stringify(a)}`);
+
+  // 다음 알 속 동물은 아이가 고름 (뽑기 없음), 이미 있는 동물·없는 동물은 거부
+  let st = records.arkChooseNext('방주반', me.key, 'lion', { now: sundays[2] });
+  assert(st.ark.next === 'lion' && st.ark.nextChosen, '다음 동물 고르기');
+  let threw = false;
+  try { records.arkChooseNext('방주반', me.key, 'dove'); } catch (e) { threw = /이미 도감/.test(e.message); }
+  assert(threw, '이미 모은 동물은 다시 고를 수 없음');
+  threw = false;
+  try { records.arkChooseNext('방주반', me.key, 'dragon'); } catch (e) { threw = /도감에 없는/.test(e.message); }
+  assert(threw, '목록에 없는 동물은 거부');
+  for (const i of [3, 4, 5]) a = records.markAttendance('방주반', { nickname: '노아', now: sundays[i] });
+  assert(a.ark.hatched.join() === 'lion' && a.pet === 'dove', '고른 동물이 부화, 따라다니는 동물은 그대로');
+
+  // 따라다닐 동물 바꾸기 / 혼자 다니기 / 아직 없는 동물은 안 됨
+  st = records.arkChooseFollow('방주반', me.key, 'lion');
+  assert(st.pet === 'lion' && st.ark.follow === 'lion', '사자로 바꾸기');
+  threw = false;
+  try { records.arkChooseFollow('방주반', me.key, 'giraffe'); } catch (e) { threw = /아직 태어나지/.test(e.message); }
+  assert(threw, '없는 동물은 데리고 다닐 수 없음');
+  st = records.arkChooseFollow('방주반', me.key, null);
+  assert(st.pet === null && st.ark.follow === null, '혼자 다니기');
+  a = records.markAttendance('방주반', { nickname: '노아', now: sundays[6] });
+  assert(a.pet === null, '혼자 다니기를 고르면 출석해도 동물이 따라오지 않음');
+
+  // 교사가 출석을 지워도 이미 태어난 동물은 사라지지 않음
+  records.unmarkAttendance('방주반', { nickname: '노아', now: sundays[6] });
+  st = records.shopState('방주반', me.key, { now: sundays[6] });
+  assert(st.ark.collected.map((c) => c.species).join() === 'dove,lion' && st.record.attendCount === 6, '출석 취소해도 동물 유지');
+
+  // 반 방주: 친구들이 모은 동물을 합침
+  for (const i of [0, 1, 2]) records.markAttendance('방주반', { nickname: '셈', now: sundays[i] });
+  let sum = records.groupSummary('방주반', { now: sundays[6] });
+  const dove = sum.ark.species.find((s) => s.id === 'dove');
+  assert(sum.ark.filled === 2 && sum.ark.total === 12 && dove.owners === 2 && sum.ark.weeksPerEgg === 3, `반 방주: ${JSON.stringify(sum.ark)}`);
+  assert(sum.members.find((m) => m.nickname === '노아').animals.join() === 'dove,lion', '요약에 학생별 동물');
+
+  // 누적 기록: 게임 결과가 쌓이고 주가 바뀌어도 줄지 않음
+  const play = (now, score) => records.recordGame('방주반', { roomTitle: '주일 퀴즈', level: 'elementary', totalQuestions: 5, now, players: [{ id: 'n', nickname: '노아', score, teamId: null }] });
+  play(sundays[3], 5);
+  play(sundays[4], 3);
+  play(sundays[7], 4);
+  st = records.shopState('방주반', me.key, { now: sundays[7] });
+  const s1 = st.record.stats;
+  assert(s1.games === 3 && s1.correct === 12 && s1.questions === 15 && s1.perfect === 1 && s1.best === 5, `누적 게임 기록: ${JSON.stringify(s1)}`);
+  assert(s1.earned > 0 && st.record.history.length === 3 && st.record.history[0].score === 4, '최근 게임은 최신순');
+  assert(st.record.firstWeek === records.isoWeekKST(sundays[0]), '처음 온 주');
+  sum = records.groupSummary('방주반', { now: sundays[7] });
+  assert(sum.weeks[0].id === records.isoWeekKST(sundays[0]) && sum.weeks.length >= 8, `요약은 처음 출석한 주부터: ${sum.weeks.length}`);
+  const earnedBefore = s1.earned;
+
+  // 이 기능 전에 만들어진 반 파일: 남아 있는 게임·장부로 누적 합계를 한 번 채움
+  const file = path.join(dir, '방주반.json');
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete raw.statsVersion;
+  for (const m of Object.values(raw.members)) {
+    delete m.stats;
+    delete m.history;
+  }
+  fs.writeFileSync(file, JSON.stringify(raw));
+  records._clearCache();
+  st = records.shopState('방주반', me.key, { now: sundays[7] });
+  assert(st.record.stats.games === 3 && st.record.stats.correct === 12 && st.record.stats.earned === earnedBefore, `옛 파일 백필: ${JSON.stringify(st.record.stats)}`);
+  assert(st.ark.collected.length === 2, '백필 후에도 동물 유지');
+
+  delete process.env.RECORDS_DIR;
+  records._clearCache();
+  fs.rmSync(dir, { recursive: true, force: true });
+  log('ark + cumulative record unit checks ok (hatch every 3 weeks, choose next/follow, unmark keeps animals, class ark, stats never reset, backfill)');
+}
+
 // ---------------------------------------------------------------------------
 // 뛰기·기어가기 규칙 (단위 검증): 서버 시계를 직접 넣어 주므로 실제 시간이 걸리지 않고
 // 타이밍에 흔들리지 않는다. 3초 유지 → 끝난 뒤 10초 쿨타임, 속도 상한, 위조 입력.
@@ -666,6 +761,7 @@ async function verifyGaitRules() {
 async function main() {
   verifyRecordsUnit();
   verifyRulesUnit();
+  verifyArkUnit();
   verifyGaitUnit();
   verifyPauseUnit();
   await verifyFloorMarks();
@@ -1617,6 +1713,10 @@ async function main() {
     assert(hs.shop.equipped.hat === undefined && hs.shop.equipped.outfit === 'outfit-checker' && hs.shop.balance === 3, '홈에서 착용 해제');
     hs = await homeMsg('shopEquip', { itemId: 'hat-melon', equip: true });
     assert(hs.shop.equipped.hat === 'hat-melon', '홈에서 다시 착용');
+    // 방주 도감: 홈에서 알 속 동물 고르기 (서버 메시지 경로), 아직 없는 동물은 데리고 다닐 수 없음
+    hs = await homeMsg('arkNext', { speciesId: 'sheep' });
+    assert(hs.shop.ark.next === 'sheep' && hs.shop.species.length === 12 && hs.shop.record.attendCount >= 1, `홈에서 방주 알 동물 고르기: ${JSON.stringify(hs.shop.ark)}`);
+    await expectError(home, 'arkFollow', { speciesId: 'giraffe' }, /아직 태어나지/, '없는 동물은 데리고 다닐 수 없음');
     // 방 안 상점에서 보는 잔액과 같음 (지갑은 하나)
     shop = await shopMsg('shopOpen', {});
     assert(shop.shop.balance === 3 && shop.shop.owned.length === 2, '방 안 상점과 홈 상점의 잔액·보유 목록이 같음');

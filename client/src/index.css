@@ -4492,3 +4492,305 @@ button {
 .control-mode-lobby .picker-label {
   margin: 0;
 }
+
+/* ---- 상점 탭: 달란트 상점 / 방주 도감 / 내 기록 ---- */
+.shop-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.shop-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 8px 6px;
+  font: inherit;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--stone-hi);
+  border: 3px solid var(--border);
+  box-shadow: inset -3px -3px 0 0 rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.shop-tab small {
+  margin-left: 4px;
+  font-size: 0.8em;
+  color: var(--text-dim);
+}
+.shop-tab.active {
+  color: #fff;
+  background: var(--accent);
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.35);
+}
+.shop-tab.active small {
+  color: #fff;
+}
+.shop-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.shop-open-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.shop-open-row .shop-open-btn:last-child {
+  background: #a9d8f0;
+}
+
+/* ---- 방주 도감 ---- */
+.ark-icon {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+.ark-icon.silhouette {
+  color: #9aa3ad;
+  opacity: 0.7;
+}
+.ark-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ark-egg-box {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 10px 12px;
+  background: #fff8e1;
+  border: 3px solid var(--border);
+  box-shadow: inset -3px -3px 0 0 rgba(0, 0, 0, 0.12);
+}
+.ark-egg-art {
+  flex-shrink: 0;
+}
+.ark-egg-text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.ark-egg-text p {
+  margin: 0;
+}
+.ark-steps {
+  display: flex;
+  gap: 4px;
+}
+.ark-step {
+  width: 28px;
+  height: 12px;
+  background: var(--stone-lo);
+  border: 2px solid var(--border);
+}
+.ark-step.on {
+  background: var(--o-color);
+}
+.ark-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.9em;
+}
+.ark-count {
+  margin-left: 6px;
+  font-size: 0.8em;
+  color: var(--text-dim);
+}
+.ark-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.ark-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 6px;
+  text-align: center;
+  background: #fff;
+  border: 3px solid var(--border);
+  box-shadow: inset -3px -3px 0 0 rgba(0, 0, 0, 0.12);
+  min-width: 0;
+}
+.ark-card.empty {
+  background: #eceef1;
+}
+.ark-card.following {
+  outline: 3px solid var(--accent);
+  outline-offset: -6px;
+}
+.ark-pair {
+  display: flex;
+  gap: 2px;
+  justify-content: center;
+  align-self: stretch;
+  padding: 4px 0;
+  /* 흰 동물(비둘기·양)이 묻히지 않게 옅은 하늘→초원 배경 */
+  background: linear-gradient(#dff1fb 0%, #dff1fb 62%, #d9efc8 62%, #d9efc8 100%);
+  border: 2px solid #c3d6e3;
+}
+.ark-card.empty .ark-pair {
+  background: #e3e7ec;
+  border-color: #d0d6dd;
+}
+.ark-follow-btn {
+  max-width: 100%;
+  padding: 6px 8px;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: keep-all;
+}
+.ark-pair .ark-icon + .ark-icon {
+  transform: scaleX(-1);
+}
+.ark-name {
+  font-weight: 700;
+}
+.ark-note {
+  font-size: 0.8em;
+  color: var(--text-dim);
+  word-break: keep-all;
+}
+.ark-class-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ark-class-cell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 40px;
+  background: #eceef1;
+  border: 2px solid var(--border);
+}
+.ark-class-cell.on {
+  background: #dff1fb;
+}
+.ark-class-cell small {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  font-size: 10px;
+  font-weight: 700;
+}
+.ark-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #8a5a35;
+  font: inherit;
+  font-size: 0.85em;
+  cursor: default;
+}
+button.ark-chip {
+  cursor: pointer;
+}
+.ark-chip.hatched {
+  background: #d98a1c;
+}
+
+/* ---- 내 기록 ---- */
+.record-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.record-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.record-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background: #fff;
+  border: 3px solid var(--border);
+  box-shadow: inset -3px -3px 0 0 rgba(0, 0, 0, 0.12);
+}
+.record-label {
+  font-size: 0.85em;
+  color: var(--text-dim);
+}
+.record-value {
+  font-size: 1.4em;
+}
+.record-sub {
+  font-size: 0.8em;
+  color: var(--text-dim);
+}
+.record-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.record-history li {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  background: #fff;
+  border: 2px solid var(--border);
+}
+.record-day {
+  color: var(--text-dim);
+  font-size: 0.85em;
+}
+.record-room {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.record-animals > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.ark-mini-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  background: #e3f1fa;
+  border: 1px solid #b9cfdd;
+  border-radius: 6px;
+}
+.ark-grid-host {
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+}
+
+@media (max-width: 700px) {
+  .shop-tab {
+    padding: 6px 4px;
+    font-size: 0.9em;
+  }
+  .ark-grid,
+  .record-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ark-egg-box {
+    gap: 10px;
+    padding: 8px;
+  }
+  .ark-follow-btn {
+    padding: 5px 4px;
+    font-size: 12px;
+  }
+}
