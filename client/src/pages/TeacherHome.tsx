@@ -76,7 +76,8 @@ export function TeacherHome() {
   useEffect(() => {
     if (!config?.enabled || !config.url || !config.publishableKey || supabaseRef.current) return;
     const supabase = createClient(config.url, config.publishableKey, {
-      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+      // PKCE: 메일 링크가 /teacher?code=... 로 돌아와 해시(#/teacher)와 부딪히지 않는다.
+      auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
     });
     supabaseRef.current = supabase;
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
