@@ -6,6 +6,7 @@ import { decodeAvatar, SKIN_TONES, BODY_COLORS, type HatType } from '../avatars'
 import { coneGeometry, getMaterial, sphereGeometry, unitBoxGeometry } from './shared';
 import type { Cosmetics, Gait, MoveState } from '../protocol';
 import { OutfitOverlay, outfitMaterials, ShopExtra, ShopHat, SHOP_HAT_IDS } from './Cosmetics3D';
+import { ArkAnimal3D } from './ArkAnimal3D';
 
 const HAT_TYPES: HatType[] = ['none', 'cap', 'crown', 'helmet', 'flower', 'visor'];
 const PANTS_COLOR = '#2f3b52';
@@ -410,6 +411,9 @@ export function VoxelCharacter({
         </group>
 
       </group>
+
+      {/* 방주 동물: 몸이 숙여져도 땅에 붙어 따라오도록 바깥 그룹(캐릭터 왼쪽 옆)에 둔다 */}
+      {cosmetics?.pet && <ArkAnimal3D species={cosmetics.pet} />}
 
       {/* 이름표는 몸이 숙여져도(뛰기·기어가기) 같이 눕지 않게 바깥 그룹에 둔다 */}
       {showLabel && nickname && (

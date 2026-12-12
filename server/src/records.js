@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { SHOP_ITEMS, getShopItem } from './shop.js';
 import * as supabaseRecords from './supabaseRecords.js';
+import { ARK_RULES, ARK_SPECIES, arkView, chooseFollow, chooseNext, classArk, collectedIds, followOf, syncArk } from './ark.js';
 
 const DEFAULT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../data/church-records');
 
@@ -48,6 +49,12 @@ export const STREAK_BADGES = [
 
 const MAX_LEDGER = 5000;
 const MAX_GAMES = 300;
+// 학생마다 남기는 최근 게임 기록 수 (누적 합계는 이것과 상관없이 끝까지 쌓인다)
+const MAX_MEMBER_HISTORY = 100;
+// 교사 화면 '전체 기간' 출석표가 보여 주는 최대 주 수 (약 2년)
+const MAX_SUMMARY_WEEKS = 104;
+// 누적 기록(stats) 형식 버전. 예전 반 기록을 처음 읽을 때 남아 있는 게임·장부로 한 번 채운다.
+const STATS_VERSION = 1;
 
 // ---- 주(ISO week) 계산: 한국 시간(KST, UTC+9) 기준 ----
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
@@ -134,7 +141,53 @@ function normalizeLoadedGroup(group) {
     delete group.members[oldKey];
     for (const e of group.ledger) if (e.key === oldKey) e.key = key;
   }
+  if (group.statsVersion !== STATS_VERSION) backfillStats(group);
   return group;
+}
+
+// ---- 학생별 누적 기록 ----
+// member.stats: 처음부터 지금까지의 합계. 장부(5000줄)나 반 게임 목록(300판)이 오래돼서 접혀도
+// 이 합계는 줄지 않는다. member.history: 그 학생의 최근 게임 100판.
+function emptyStats() {
+  return { games: 0, correct: 0, questions: 0, perfect: 0, best: 0, earned: 0 };
+}
+
+function ensureStats(member) {
+  member.stats = { ...emptyStats(), ...(member.stats || {}) };
+  member.history ||= [];
+  return member.stats;
+}
+
+function addGameToMember(member, { at, week, roomTitle, level, score, totalQuestions }) {
+  const st = ensureStats(member);
+  const total = Math.max(0, Number(totalQuestions) || 0);
+  const sc = Math.max(0, Math.min(total || Infinity, Number(score) || 0));
+  st.games += 1;
+  st.correct += sc;
+  st.questions += total;
+  if (total > 0 && sc === total) st.perfect += 1;
+  st.best = Math.max(st.best, sc);
+  member.history.push({ at, week, roomTitle: roomTitle || '', level: level || null, score: sc, total });
+  if (member.history.length > MAX_MEMBER_HISTORY) member.history.splice(0, member.history.length - MAX_MEMBER_HISTORY);
+}
+
+// 이 기능이 생기기 전에 쌓인 반 기록에서 누적 합계를 한 번 채운다 (남아 있는 게임·장부 기준).
+function backfillStats(group) {
+  for (const m of Object.values(group.members)) {
+    m.stats = emptyStats();
+    m.history = [];
+  }
+  for (const g of [...group.games].sort((a, b) => a.at - b.at)) {
+    for (const p of g.players || []) {
+      const m = group.members[nickKey(p.nickname)];
+      if (m) addGameToMember(m, { at: g.at, week: g.week, roomTitle: g.roomTitle, level: g.level, score: p.score, totalQuestions: g.totalQuestions });
+    }
+  }
+  for (const e of group.ledger) {
+    const m = group.members[e.key];
+    if (m && e.delta > 0 && e.kind !== 'shop') m.stats.earned += e.delta;
+  }
+  group.statsVersion = STATS_VERSION;
 }
 
 function saveGroupFile(group) {
@@ -199,6 +252,7 @@ export function openGroup(code, pin, { create = false, now = Date.now() } = {}) 
     members: {},
     ledger: [],
     games: [],
+    statsVersion: STATS_VERSION,
   };
   cache.set(c, group);
   saveGroup(group);
@@ -348,6 +402,9 @@ function addLedger(group, { key, nickname, delta, reason, kind, gameId = null, n
     ...extra, // requested/capped (상한으로 깎임), override (교사 상한 예외), itemId (상점)
   };
   pushLedger(group, entry);
+  // 지금까지 받은 달란트 누적 (상점에서 쓴 것은 빼지 않는다)
+  const member = group.members[key];
+  if (member && delta > 0 && kind !== 'shop') ensureStats(member).earned += delta;
   return entry;
 }
 
@@ -367,8 +424,19 @@ export function markAttendance(code, { nickname, avatar = null, via = 'join', no
       streakBonus = res.parts[0].delta;
     }
   }
+  // 방주 알: 출석이 3주 모이면 부화 (예전 출석도 그대로 쳐 준다)
+  const hatched = syncArk(member, { now, week });
   saveGroup(group);
-  return { week, newlyMarked, streak: streakOf(member, week), streakBonus };
+  const view = arkView(member);
+  return {
+    week,
+    newlyMarked,
+    streak: streakOf(member, week),
+    streakBonus,
+    attendCount: Object.keys(member.attendance).length,
+    ark: { hatched, eggProgress: view.eggProgress, weeksPerEgg: view.weeksPerEgg, weeksToHatch: view.weeksToHatch, next: view.next, complete: view.complete, collectedCount: view.collected.length },
+    pet: followOf(member),
+  };
 }
 
 // 교사가 실수로 찍힌 출석을 지울 때
@@ -443,6 +511,8 @@ export function recordGame(code, { roomTitle, level, totalQuestions, players, te
     const { key, member } = ensureMember(group, p.nickname, p.avatar, now);
     // 게임을 했다면 그 주 출석이기도 하다 (입장 때 이미 찍혔으면 그대로).
     if (!member.attendance[isoWeekKST(now)]) member.attendance[isoWeekKST(now)] = { at: now, via: 'game' };
+    syncArk(member, { now, week: isoWeekKST(now) });
+    addGameToMember(member, { at: now, week: isoWeekKST(now), roomTitle, level, score: p.score, totalQuestions });
     // 주간 상한 안에서만 지급 (넘는 만큼은 깎임)
     const res = grantAuto(group, key, member, award.parts, { now, gameId });
     const delta = res.parts.reduce((sum, x) => sum + x.delta, 0);
@@ -481,13 +551,23 @@ export function recordGame(code, { roomTitle, level, totalQuestions, players, te
 }
 
 // 교사 화면용 요약 (PIN 해시는 절대 내보내지 않는다)
-export function groupSummary(code, { now = Date.now(), weeksBack = 8 } = {}) {
+// weeksBack 를 주지 않으면 반이 처음 출석을 받은 주부터 이번 주까지 전부(최대 104주) 보낸다.
+// 교사 화면은 기본으로 최근 8주를 보여 주고, '전체 기간'을 누르면 전부 보여 준다.
+export function groupSummary(code, { now = Date.now(), weeksBack = null } = {}) {
   const group = requireGroup(code);
   const currentWeek = isoWeekKST(now);
 
+  let span = weeksBack;
+  if (!span) {
+    let first = currentWeek;
+    for (const m of Object.values(group.members)) for (const wk of Object.keys(m.attendance)) if (wk < first) first = wk;
+    span = 1;
+    for (let wk = currentWeek; wk > first && span < MAX_SUMMARY_WEEKS; wk = prevWeek(wk)) span += 1;
+    span = Math.max(8, span);
+  }
   const weekIds = [];
   let w = currentWeek;
-  for (let i = 0; i < weeksBack; i++) {
+  for (let i = 0; i < span; i++) {
     weekIds.unshift(w);
     w = prevWeek(w);
   }
@@ -507,15 +587,20 @@ export function groupSummary(code, { now = Date.now(), weeksBack = 8 } = {}) {
   const members = Object.entries(group.members).map(([key, m]) => {
     const streak = streakOf(m, currentWeek);
     const badge = badgeFor(streak);
+    const st = { ...emptyStats(), ...(m.stats || {}) };
+    const pet = followOf(m);
     return {
       key,
       nickname: m.nickname,
       avatar: m.avatar || null,
       total: totals.get(key) || 0,
+      stats: st,
+      animals: collectedIds(m),
+      pet,
       weekTalents: weekTotals.get(key) || 0,
       weekEarned: weekAuto.get(key) || 0,
       weekRemaining: Math.max(0, weeklyCap - (weekAuto.get(key) || 0)),
-      equipped: { ...(m.equipped || {}) },
+      equipped: { ...(m.equipped || {}), ...(pet ? { pet } : {}) },
       ownedCount: (m.owned || []).length,
       claimed: !!m.owner, // 이 닉네임을 쓰는 기기가 정해졌는지 (기기 식별값 자체는 내보내지 않는다)
       attendedWeeks: Object.keys(m.attendance).sort(),
@@ -545,7 +630,14 @@ export function groupSummary(code, { now = Date.now(), weeksBack = 8 } = {}) {
     games: group.games.slice(-30).reverse(),
     rules: TALENT_RULES,
     settings: { weeklyCap },
+    ark: { ...classArk(Object.values(group.members)), weeksPerEgg: ARK_RULES.weeksPerEgg },
   };
+}
+
+// 방에서 캐릭터에 입히는 꾸미기: 상점 아이템 + 따라다니는 방주 동물(pet)
+export function cosmeticsOf(member) {
+  const pet = followOf(member);
+  return { ...(member.equipped || {}), ...(pet ? { pet } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -573,7 +665,7 @@ export function claimNickname(code, { nickname, deviceId, avatar = null, now = D
   const { member } = ensureMember(group, display, avatar, now);
   if (!member.owner) member.owner = owner;
   saveGroup(group);
-  return { key, nickname: member.nickname, equipped: { ...(member.equipped || {}) } };
+  return { key, nickname: member.nickname, equipped: cosmeticsOf(member) };
 }
 
 // 홈 화면 상점용: 반 코드 + 닉네임 + 기기가 "이미 등록된 닉네임 주인"인지 확인만 한다.
@@ -631,9 +723,30 @@ export function shopState(code, key, { now = Date.now() } = {}) {
   const group = requireGroup(code);
   const member = requireMember(group, key);
   const cap = weeklyCapOf(group);
-  const earned = weekAutoEarned(group, key, isoWeekKST(now));
+  const week = isoWeekKST(now);
+  const earned = weekAutoEarned(group, key, week);
+  // 예전 출석으로 부화할 알이 남아 있으면 지금 부화시킨다
+  if (syncArk(member, { now, week }).length > 0) saveGroup(group);
+  const st = { ...emptyStats(), ...(member.stats || {}) };
+  const streak = streakOf(member, week);
+  const badge = badgeFor(streak);
+  const weeks = Object.keys(member.attendance).sort();
   return {
     nickname: member.nickname,
+    pet: followOf(member),
+    ark: arkView(member),
+    classArk: classArk(Object.values(group.members)),
+    species: ARK_SPECIES,
+    record: {
+      attendCount: weeks.length,
+      firstWeek: weeks[0] || null,
+      firstWeekLabel: weeks[0] ? weekLabel(weeks[0]) : null,
+      streak,
+      badge: badge ? { id: badge.id, label: badge.label } : null,
+      presentThisWeek: !!member.attendance[week],
+      stats: st,
+      history: (member.history || []).slice(-20).reverse(),
+    },
     avatar: member.avatar || null,
     balance: balanceOf(group, key),
     owned: [...member.owned],
@@ -674,6 +787,25 @@ export function equipItem(code, key, itemId, equip = true, { now = Date.now() } 
   if (!member.owned.includes(item.id)) throw new Error('아직 사지 않은 아이템이에요.');
   if (equip) member.equipped[item.slot] = item.id;
   else if (member.equipped[item.slot] === item.id) delete member.equipped[item.slot];
+  saveGroup(group);
+  return shopState(code, key, { now });
+}
+
+// ---------------------------------------------------------------------------
+// 방주 동물 도감 (학생: 알 속 동물 고르기, 따라다닐 동물 고르기)
+// ---------------------------------------------------------------------------
+export function arkChooseNext(code, key, speciesId, { now = Date.now() } = {}) {
+  const group = requireGroup(code);
+  const member = requireMember(group, key);
+  chooseNext(member, speciesId);
+  saveGroup(group);
+  return shopState(code, key, { now });
+}
+
+export function arkChooseFollow(code, key, speciesId, { now = Date.now() } = {}) {
+  const group = requireGroup(code);
+  const member = requireMember(group, key);
+  chooseFollow(member, speciesId);
   saveGroup(group);
   return shopState(code, key, { now });
 }

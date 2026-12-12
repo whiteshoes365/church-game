@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { gameSocket } from '../ws';
 import { AvatarIcon } from './AvatarIcon';
+import { ArkTab, RecordTab } from './ArkPanel';
 import { isWebGLAvailable } from '../three/webgl';
 import type { Cosmetics, ShopItem, ShopState } from '../protocol';
 
@@ -13,11 +14,20 @@ interface Props {
   roomId?: string; // 없으면 홈 화면 상점 (반 코드 + 닉네임으로 확인된 상태)
   avatarId: string;
   onClose: () => void;
+  initialTab?: ShopTab;
 }
+
+export type ShopTab = 'shop' | 'ark' | 'record';
+const TABS: { id: ShopTab; label: string }[] = [
+  { id: 'shop', label: '달란트 상점' },
+  { id: 'ark', label: '방주 도감' },
+  { id: 'record', label: '내 기록' },
+];
 
 // 달란트 상점: 게임에서 모은 달란트로 내 블록 캐릭터를 꾸며요.
 // (게임 안 꾸미기 전용 — 실제 선물 교환이 아니에요)
-export function ShopPanel({ roomId, avatarId: fallbackAvatar, onClose }: Props) {
+export function ShopPanel({ roomId, avatarId: fallbackAvatar, onClose, initialTab = 'shop' }: Props) {
+  const [tab, setTab] = useState<ShopTab>(initialTab);
   const [shop, setShop] = useState<ShopState | null>(null);
   const [tryOn, setTryOn] = useState<ShopItem | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -54,7 +64,8 @@ export function ShopPanel({ roomId, avatarId: fallbackAvatar, onClose }: Props) 
   }
 
   // 미리보기: 지금 착용 중인 것 + 눌러 본 아이템
-  const preview: Cosmetics = tryOn ? { ...shop.equipped, [tryOn.slot]: tryOn.id } : shop.equipped;
+  const wearing: Cosmetics = shop.pet ? { ...shop.equipped, pet: shop.pet } : shop.equipped;
+  const preview: Cosmetics = tryOn ? { ...wearing, [tryOn.slot]: tryOn.id } : wearing;
   const capPct = Math.min(100, (shop.weekEarned / shop.weeklyCap) * 100);
 
   function act(item: ShopItem) {
@@ -72,7 +83,7 @@ export function ShopPanel({ roomId, avatarId: fallbackAvatar, onClose }: Props) 
         <div className="shop-head">
           <h2 className="shop-title">
             <span className="title-block block-gold" aria-hidden />
-            달란트 상점
+            {TABS.find((t) => t.id === tab)?.label}
           </h2>
           <span className="count-block shop-balance">
             <span className="talent-coin" aria-hidden />
@@ -83,6 +94,37 @@ export function ShopPanel({ roomId, avatarId: fallbackAvatar, onClose }: Props) 
           </button>
         </div>
 
+        <div className="shop-tabs" role="tablist">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              aria-selected={tab === t.id}
+              className={`shop-tab ${tab === t.id ? 'active' : ''}`}
+              onClick={() => {
+                setTab(t.id);
+                setTryOn(null);
+              }}
+            >
+              {t.label}
+              {t.id === 'ark' && <small>{shop.ark.collected.length}/{shop.species.length}</small>}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'ark' && (
+          <div className="shop-scroll">
+            {notice?.kind === 'error' && <p className="shop-notice error">{notice.text}</p>}
+            <ArkTab shop={shop} roomId={roomId} />
+          </div>
+        )}
+        {tab === 'record' && (
+          <div className="shop-scroll">
+            <RecordTab shop={shop} />
+          </div>
+        )}
+
+        {tab === 'shop' && (
         <div className="shop-body">
           <div className="shop-side">
             <div className="shop-preview">
@@ -162,6 +204,7 @@ export function ShopPanel({ roomId, avatarId: fallbackAvatar, onClose }: Props) 
             ))}
           </div>
         </div>
+        )}
       </div>
     </div>
   );

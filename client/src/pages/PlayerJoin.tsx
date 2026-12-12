@@ -106,7 +106,7 @@ export function PlayerJoin() {
         </form>
 
         <button className="btn shop-open-btn home-shop-btn" onClick={() => navigate('/shop')}>
-          <span className="talent-coin" aria-hidden /> 달란트 상점
+          <span className="talent-coin" aria-hidden /> 달란트 상점 · 방주 도감
         </button>
 
         <details className="card church-search-fold">

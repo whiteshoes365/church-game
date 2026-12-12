@@ -5,13 +5,16 @@ import { AvatarIcon } from '../components/AvatarIcon';
 import { DEFAULT_AVATAR_ID } from '../avatars';
 import { loadGroupSession, normalizeGroupCode, requestGroupSession, saveGroupSession } from '../groupSession';
 import { LEVEL_LABELS } from '../levels';
+import { ArkAnimalIcon } from '../components/ArkAnimalIcon';
+import { ARK_SPECIES_INFO, speciesName } from '../ark';
 import type { GroupData, GroupMember, LedgerEntry } from '../protocol';
 
-type Tab = 'attendance' | 'talent' | 'games';
+type Tab = 'attendance' | 'talent' | 'records' | 'games';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'attendance', label: '출석부' },
   { id: 'talent', label: '달란트' },
+  { id: 'records', label: '누적 기록·방주' },
   { id: 'games', label: '게임 기록' },
 ];
 
@@ -68,6 +71,7 @@ export function HostGroup() {
   const [delta, setDelta] = useState(1);
   const [reason, setReason] = useState('');
   const [newNick, setNewNick] = useState('');
+  const [allWeeks, setAllWeeks] = useState(false);
 
   useEffect(() => {
     gameSocket.connect();
@@ -160,6 +164,12 @@ export function HostGroup() {
   const absent = group.members.filter((m) => !m.presentThisWeek);
   const byName = [...group.members].sort((a, b) => a.nickname.localeCompare(b.nickname, 'ko'));
   const thisWeek = group.weeks[group.weeks.length - 1];
+  // 서버는 처음 출석한 주부터 전부 보내 준다. 기본은 최근 8주만 보여 주고, 버튼으로 전체 기간을 펼친다.
+  const RECENT_WEEKS = 8;
+  const shownWeeks = allWeeks ? group.weeks : group.weeks.slice(-RECENT_WEEKS);
+  const byRecord = [...group.members].sort((a, b) => b.attendCount - a.attendCount || b.stats.correct - a.stats.correct || a.nickname.localeCompare(b.nickname, 'ko'));
+  const classArk = group.ark;
+  const owners = new Map(classArk.species.map((sp) => [sp.id, sp.owners]));
 
   function applyAdjust(sign: 1 | -1) {
     if (!selectedMember) return;
@@ -266,20 +276,27 @@ export function HostGroup() {
           <section className="panel">
             <div className="panel-head">
               <h2 className="panel-title">주별 출석 기록</h2>
-              <span className="panel-note">최근 {group.weeks.length}주</span>
+              <div className="row">
+                <span className="panel-note">{allWeeks ? `전체 ${group.weeks.length}주` : `최근 ${shownWeeks.length}주`}</span>
+                {group.weeks.length > RECENT_WEEKS && (
+                  <button className="btn btn-sm" onClick={() => setAllWeeks(!allWeeks)}>
+                    {allWeeks ? '최근 8주만' : '전체 기간 보기'}
+                  </button>
+                )}
+              </div>
             </div>
             <div className="table-scroll">
               <table className="attend-table">
                 <thead>
                   <tr>
                     <th className="col-name">닉네임</th>
-                    {group.weeks.map((w) => (
+                    {shownWeeks.map((w) => (
                       <th key={w.id} className={w.id === group.currentWeek ? 'col-now' : ''}>
                         {weekShort(w.id)}
                         <small>{w.label.split('~')[0]}</small>
                       </th>
                     ))}
-                    <th>합계</th>
+                    <th>전체 출석</th>
                     <th>연속</th>
                   </tr>
                 </thead>
@@ -287,18 +304,18 @@ export function HostGroup() {
                   {byName.map((m) => (
                     <tr key={m.key}>
                       <td className="col-name">{m.nickname}</td>
-                      {group.weeks.map((w) => (
+                      {shownWeeks.map((w) => (
                         <td key={w.id} className={w.id === group.currentWeek ? 'col-now' : ''}>
                           <span className={`attend-cell ${m.attendedWeeks.includes(w.id) ? 'on' : ''}`} />
                         </td>
                       ))}
-                      <td>{m.attendCount}회</td>
+                      <td>{m.attendCount}주</td>
                       <td>{m.streak > 0 ? `${m.streak}주` : '-'}</td>
                     </tr>
                   ))}
                   <tr className="row-total">
                     <td className="col-name">출석 인원</td>
-                    {group.weeks.map((w) => (
+                    {shownWeeks.map((w) => (
                       <td key={w.id} className={w.id === group.currentWeek ? 'col-now' : ''}>
                         {w.presentCount}
                       </td>
@@ -466,6 +483,88 @@ export function HostGroup() {
                   </span>
                 </div>
               ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {tab === 'records' && (
+        <div className="group-grid">
+          <section className="panel">
+            <div className="panel-head">
+              <h2 className="panel-title">학생별 누적 기록</h2>
+              <span className="panel-note">처음 온 주부터 지금까지</span>
+            </div>
+            <div className="table-scroll">
+              <table className="attend-table record-table">
+                <thead>
+                  <tr>
+                    <th className="col-name">닉네임</th>
+                    <th>출석</th>
+                    <th>게임</th>
+                    <th>맞힌 문제</th>
+                    <th>만점</th>
+                    <th>받은 달란트</th>
+                    <th>방주 동물</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {byRecord.map((m) => (
+                    <tr key={m.key}>
+                      <td className="col-name">{m.nickname}</td>
+                      <td>{m.attendCount}주</td>
+                      <td>{m.stats.games}판</td>
+                      <td>
+                        {m.stats.correct}
+                        {m.stats.questions > 0 && <small> / {m.stats.questions}</small>}
+                      </td>
+                      <td>{m.stats.perfect > 0 ? `${m.stats.perfect}번` : '-'}</td>
+                      <td>{m.stats.earned}</td>
+                      <td className="record-animals">
+                        {m.animals.length === 0 ? (
+                          '-'
+                        ) : (
+                          <span title={m.animals.map(speciesName).join(', ')}>
+                            {m.animals.slice(-4).map((a) => (
+                              <ArkAnimalIcon key={a} species={a} size={20} />
+                            ))}
+                            <small>{m.animals.length}쌍</small>
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="fine-print">
+              받은 달란트는 지금까지 받은 합계예요(상점에서 쓴 것은 빼지 않아요). 주간 상한 {group.settings.weeklyCap}개는 그대로 매주 적용돼요.
+            </p>
+          </section>
+
+          <section className="panel">
+            <div className="panel-head">
+              <h2 className="panel-title">우리 반 방주 도감</h2>
+              <span className="count-block">
+                {classArk.filled}
+                <small> / {classArk.total}종</small>
+              </span>
+            </div>
+            <p className="panel-note">출석 {group.ark.weeksPerEgg}주마다 알 하나가 부화해서 동물 한 쌍이 방주에 타요. 뽑기나 달란트 구매는 없어요.</p>
+            <div className="ark-grid ark-grid-host">
+              {ARK_SPECIES_INFO.map((sp) => {
+                const n = owners.get(sp.id) ?? 0;
+                return (
+                  <div key={sp.id} className={`ark-card ${n > 0 ? 'got' : 'empty'}`}>
+                    <div className="ark-pair">
+                      <ArkAnimalIcon species={sp.id} size={40} silhouette={n === 0} />
+                      <ArkAnimalIcon species={sp.id} size={40} silhouette={n === 0} />
+                    </div>
+                    <div className="ark-name">{sp.name}</div>
+                    <div className="ark-note">{n > 0 ? `${n}명이 만났어요` : '아직 없어요'}</div>
+                  </div>
+                );
+              })}
             </div>
           </section>
         </div>
