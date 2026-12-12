@@ -504,6 +504,20 @@ function verifyGaitUnit() {
   const p0 = { ...m.pos };
   for (let t = 0; t < 1000; t += TICK) { now += TICK; S.tickRoomPhysics(room, TICK, now); }
   near(Math.hypot(m.pos.x - p0.x, m.pos.z - p0.z), WALK_SPEED, '대각선도 걷기 속도');
+  // 조이스틱 감도: 기본 1.0 = 예전 속도, 올리면 그만큼 빠르고, 위조한 큰 값은 2.0 배에서 멈춘다
+  m.pos.x = -7.5; m.pos.z = 2;
+  S.setPlayerInput(room, id, { dir: { x: 1, z: 0 }, sens: 1.5 }, now);
+  near(travel(1000), WALK_SPEED * 1.5, '감도 1.5 배');
+  m.pos.x = -7.5;
+  S.setPlayerInput(room, id, { dir: { x: 1, z: 0 }, sens: 999 }, now);
+  near(travel(1000), WALK_SPEED * S.SENS_MAX, '위조한 큰 감도는 최대 2.0 배');
+  m.pos.x = -7.5;
+  S.setPlayerInput(room, id, { dir: { x: 1, z: 0 }, sens: 'abc' }, now);
+  near(travel(1000), WALK_SPEED, '숫자가 아닌 감도는 1.0 배');
+  m.pos.x = -7.5;
+  S.setPlayerInput(room, id, { dir: { x: 1, z: 0 }, sens: 0.01 }, now);
+  near(travel(1000), WALK_SPEED * S.SENS_MIN, '너무 작은 감도는 최소 0.8 배');
+  m.pos.x = -7.5;
   S.setPlayerInput(room, id, { dir: { x: 'abc', z: null } }, now);
   near(travel(500), 0, '숫자가 아닌 방향은 0');
   S.setPlayerInput(room, id, { dir: { x: 1, z: 0 } }, now);
@@ -1898,7 +1912,7 @@ async function verifyQuestionTime() {
   assert(qt.questionLeftMs(running, T) === 20000 && qt.questionLeftPercent(running, T) === 100, '시작 순간에는 100%');
   assert(qt.questionLeftMs(running, T + 5000) === 15000 && qt.questionLeftPercent(running, T + 5000) === 75, '5초 뒤 75% (방의 questionDurationMs 20초 기준)');
   assert(qt.questionLeftPercent(running, T + 25000) === 0 && qt.questionLeftPercent(running, T - 5000) === 100, '폭은 0~100 을 벗어나지 않음');
-  assert(qt.questionLeftPercent(room({ deadline: T + 7500 }, { questionDurationMs: undefined }), T) === 50, '길이가 없으면 기본 15초');
+  assert(qt.questionLeftPercent(room({ deadline: T + 15000 }, { questionDurationMs: undefined }), T) === 50, '길이가 없으면 기본 30초');
   const paused = room({ paused: true, remainingMs: 6000 });
   assert(qt.questionLeftMs(paused, T) === 6000 && qt.questionLeftMs(paused, T + 99999) === 6000, '멈춘 동안에는 시간이 흘러도 남은 시간 그대로');
   assert(qt.questionLeftPercent(paused, T + 99999) === 30, '멈춘 동안 폭 = remainingMs / 총 길이');
@@ -2020,7 +2034,7 @@ async function verifyFloorMarks() {
     assert(Math.abs(area - boxArea) < 1e-6, `${key} 바닥 넓이 = 채점 구역 넓이 (${area} vs ${boxArea})`);
     assert(Math.abs(xmin - box.xmin) < EPS && Math.abs(xmax - box.xmax) < EPS && Math.abs(zmin - box.zmin) < EPS && Math.abs(zmax - box.zmax) < EPS, `${key} 바닥 범위 = 채점 구역 범위`);
     const letters = tiles.filter((t) => t.letter);
-    assert(letters.length >= 20 && letters.length < tiles.length / 2, `${key} 글자 칸이 크게 그려져야 함 (${letters.length}칸)`);
+    assert(letters.length >= 12 && letters.length < tiles.length / 3, `${key} 글자 칸이 크게 그려져야 함 (${letters.length}칸)`);
     // 글자는 좌우·앞뒤 대칭이라 어느 쪽에서 봐도 같은 글자
     const n = floor.FLOOR_GRID - 1;
     for (const t of tiles) {

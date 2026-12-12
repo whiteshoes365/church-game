@@ -736,7 +736,7 @@ function handleMessage(socket, msg) {
       const room = getRoom(msg.roomId);
       if (!room) throw new Error('방을 찾을 수 없어요.');
       if (socket.meta.deviceId) {
-        const requested = setPlayerInput(room, socket.meta.deviceId, { dir: msg.dir, run: msg.run, crawl: msg.crawl });
+        const requested = setPlayerInput(room, socket.meta.deviceId, { dir: msg.dir, run: msg.run, crawl: msg.crawl, sens: msg.sens });
         if (requested) send(socket, 'gait', { roomId: room.id, ...requested });
       }
       break;

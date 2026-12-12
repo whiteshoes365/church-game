@@ -3,7 +3,7 @@
 // React 를 쓰지 않는다 (verify 가 이 파일을 그대로 불러와 검사한다).
 import type { RoomSnapshot } from './protocol';
 
-export const DEFAULT_QUESTION_DURATION_MS = 15000;
+export const DEFAULT_QUESTION_DURATION_MS = 30000; // 서버 QUESTION_DURATION_MS 와 같아야 함
 
 type TimedRoom = Pick<RoomSnapshot, 'status' | 'question' | 'questionDurationMs'>;
 

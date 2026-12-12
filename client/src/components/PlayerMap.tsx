@@ -28,7 +28,7 @@ interface Props {
 
 const ME_SIZE = 30;
 const OTHER_SIZE = 20;
-const NAME_MAX_W = 72; // must match .player-map-name max-width
+const NAME_MAX_W = 120; // must match .player-map-name max-width
 const NAME_GAP = 1;
 
 interface Box {

@@ -16,22 +16,26 @@ export interface FloorRect {
 export type FloorKey = 'O' | 'X';
 
 /** 한 구역을 나누는 칸 수 (가로·세로 같음). */
-export const FLOOR_GRID = 11;
+export const FLOOR_GRID = 15;
+
+/** 글자가 차지하는 정사각형의 한 변 (칸 수). 구역 한가운데에 놓는다. (예전 9/11칸 -> 7/15칸: 글자 크기 약 절반) */
+export const LETTER_SIZE = 7;
 
 /** 글자가 차지하는 칸인지. row 0 = 뒤쪽(zmin), col 0 = 왼쪽(xmin). */
 export function isLetterCell(key: FloorKey, col: number, row: number): boolean {
-  const last = FLOOR_GRID - 1;
-  // 글자는 가장자리 한 칸을 비운 안쪽 정사각형에 그린다.
-  if (col < 1 || row < 1 || col > last - 1 || row > last - 1) return false;
-  const i = row - 1;
-  const j = col - 1;
-  const n = last - 2; // 안쪽 정사각형의 마지막 번호
+  // 글자는 구역 한가운데의 LETTER_SIZE x LETTER_SIZE 정사각형에 그린다. 나머지 칸은 구역 바닥색으로 그대로 깔려
+  // 채점 범위(구역 전체)는 예전과 같게 보인다.
+  const margin = (FLOOR_GRID - LETTER_SIZE) / 2;
+  const i = row - margin;
+  const j = col - margin;
+  const n = LETTER_SIZE - 1; // 글자 정사각형의 마지막 번호
+  if (i < 0 || j < 0 || i > n || j > n) return false;
   if (key === 'O') {
-    const ring = i <= 1 || j <= 1 || i >= n - 1 || j >= n - 1;
+    const ring = i === 0 || j === 0 || i === n || j === n;
     const corner = (i === 0 || i === n) && (j === 0 || j === n); // 모서리를 깎아 둥글게
     return ring && !corner;
   }
-  return Math.abs(i - j) <= 1 || Math.abs(i + j - n) <= 1;
+  return Math.abs(i - j) <= 0 || Math.abs(i + j - n) <= 0;
 }
 
 export interface FloorTile {

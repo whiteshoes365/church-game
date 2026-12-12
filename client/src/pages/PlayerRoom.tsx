@@ -121,6 +121,29 @@ function saveDock(place: DockPlace) {
   }
 }
 
+// ---- 조이스틱 감도 (손으로 움직일 때의 속도 배율. 1.0 = 예전 속도, 서버가 0.8~2.0 으로 한 번 더 자른다) ----
+const SENS_KEY = 'church-game:joystick-sens';
+const SENS_OPTIONS = [0.8, 1, 1.5, 2];
+
+function loadSens(): number {
+  try {
+    const v = Number(localStorage.getItem(SENS_KEY));
+    if (SENS_OPTIONS.includes(v)) return v;
+  } catch {
+    /* fall through */
+  }
+  return 1;
+}
+
+function saveSens(v: number) {
+  try {
+    if (v === 1) localStorage.removeItem(SENS_KEY);
+    else localStorage.setItem(SENS_KEY, String(v));
+  } catch {
+    /* 저장이 안 되면 이번 화면에서만 유지 */
+  }
+}
+
 // ---- 뛰기 · 기어가기 (서버가 시간을 정한다. 여기서는 남은 시간을 보여 주기만 한다) ----
 interface GaitView {
   mode: Gait | null;
@@ -179,6 +202,9 @@ function GaitButton({ kind, gait, now, roomId }: { kind: Gait; gait: GaitView; n
 
 function MovementControls({ roomId, gait, children }: { roomId?: string; gait: GaitView; children?: ReactNode }) {
   const dirRef = useRef({ x: 0, z: 0 });
+  const [sens, setSens] = useState<number>(loadSens);
+  const sensRef = useRef(sens);
+  sensRef.current = sens;
   const [dock, setDock] = useState<DockPlace>(loadDock);
   const [drag, setDrag] = useState<{ dx: number; dy: number; target: DockPlace } | null>(null);
   const dragRef = useRef<{ pointerId: number; x0: number; y0: number; moved: boolean } | null>(null);
@@ -187,7 +213,7 @@ function MovementControls({ roomId, gait, children }: { roomId?: string; gait: G
 
   useEffect(() => {
     const id = setInterval(() => {
-      gameSocket.send('move', { roomId, dir: dirRef.current });
+      gameSocket.send('move', { roomId, dir: dirRef.current, sens: sensRef.current });
     }, MOVE_SEND_INTERVAL_MS);
     return () => clearInterval(id);
   }, [roomId]);
@@ -272,6 +298,23 @@ function MovementControls({ roomId, gait, children }: { roomId?: string; gait: G
           </button>
         </div>
         <Joystick onChange={(dir) => { dirRef.current = dir; }} />
+        <div className="joy-sens" role="group" aria-label="조이스틱 속도 배율">
+          <span className="joy-sens-label">속도</span>
+          {SENS_OPTIONS.map((v) => (
+            <button
+              key={v}
+              type="button"
+              className={'joy-sens-btn' + (v === sens ? ' on' : '')}
+              aria-pressed={v === sens}
+              onClick={() => {
+                setSens(v);
+                saveSens(v);
+              }}
+            >
+              {v.toFixed(1)}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="ox-slot">{children}</div>
       <div className="action-slot">

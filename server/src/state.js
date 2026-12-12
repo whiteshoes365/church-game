@@ -2,7 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { DEFAULT_QUESTION_COUNT, normalizeLevel, availableQuestionCount, selectQuizQuestions } from './questions.js';
 import { hiddenQuestionIds } from './questionReports.js';
 
-export const QUESTION_DURATION_MS = 15000;
+export const QUESTION_DURATION_MS = 30000; // 예전 15초 -> 30초 (읽고, 움직이고, 점프·뛰기·기어가기를 쓸 시간)
 
 // Map bounds and O/X zone rectangles, shared verbatim with the client so the
 // 3D scene and the authoritative server simulation agree on coordinates.
@@ -23,6 +23,9 @@ export const AUTO_WALK_SPEED = RUN_SPEED; // O/X quick-button auto-walk gets the
 export const GAIT_ACTIVE_MS = 3000;
 export const GAIT_COOLDOWN_MS = 10000;
 export const GAIT_SPEEDS = { run: RUN_SPEED, crawl: CRAWL_SPEED };
+// 조이스틱 감도 배율의 허용 범위. 폰이 보낸 값을 이 안으로 자르므로 위조해도 2배를 넘지 못한다.
+export const SENS_MIN = 0.8;
+export const SENS_MAX = 2.0;
 export const JUMP_SPEED = 4.5; // initial vertical velocity
 export const GRAVITY = -12;
 export const JUMP_COOLDOWN_MS = 600;
@@ -130,6 +133,7 @@ function createMotion() {
     y: 0,
     vy: 0,
     input: { x: 0, z: 0 },
+    sens: 1, // 조이스틱 감도 배율 (폰 설정, 1 = 예전 속도)
     // 지금 켜져 있는 기술('run' | 'crawl' | null)과 끝나는 시각, 기술별 다시 쓸 수 있는 시각
     gait: { mode: null, until: 0, readyAt: { run: 0, crawl: 0 } },
     // 예전 방식(move 메시지의 run/crawl 값)에서 "방금 눌렀는지"를 알아내기 위한 직전 값
@@ -155,7 +159,7 @@ export function zoneAt(pos) {
 
 // 반환값: 예전 방식(move 의 run/crawl 값이 false→true 로 바뀜)으로 기술을 요청했다면
 // 그 결과({ ok, ... }), 아니면 null.
-export function setPlayerInput(room, deviceId, { dir, run, crawl } = {}, now = Date.now()) {
+export function setPlayerInput(room, deviceId, { dir, run, crawl, sens } = {}, now = Date.now()) {
   const player = room.players.get(deviceId);
   if (!player) return null;
   const m = player.motion;
@@ -165,6 +169,9 @@ export function setPlayerInput(room, deviceId, { dir, run, crawl } = {}, now = D
   const z = clamp(Number(dir?.z) || 0, -1, 1);
   m.input.x = x;
   m.input.z = z;
+  // 감도는 손으로 움직일 때의 속도 배율이다 (걷기·뛰기·기어가기에 똑같이 곱해져 서로의 비율은 그대로).
+  const s = Number(sens);
+  m.sens = Number.isFinite(s) && s > 0 ? clamp(s, SENS_MIN, SENS_MAX) : 1;
   // Manual joystick/d-pad input always cancels an in-progress O/X auto-walk.
   if (Math.hypot(x, z) > 0.05) m.autoTarget = null;
   // run/crawl 값은 "계속 뛰게 해 달라"가 아니라 "기술을 써 달라"는 요청으로만 본다.
@@ -354,7 +361,7 @@ export function tickRoomPhysics(room, dtMs, now = Date.now()) {
 
     if (moving) {
       // 손으로 움직일 때의 최고 속도는 지금 켜져 있는 걸음걸이가 정한다 (기본은 걷기).
-      const speed = autoWalking ? AUTO_WALK_SPEED : gait ? GAIT_SPEEDS[gait] : WALK_SPEED;
+      const speed = autoWalking ? AUTO_WALK_SPEED : (gait ? GAIT_SPEEDS[gait] : WALK_SPEED) * (m.sens || 1);
       m.pos.x += dirX * speed * dt;
       m.pos.z += dirZ * speed * dt;
       clampToBounds(m.pos);
