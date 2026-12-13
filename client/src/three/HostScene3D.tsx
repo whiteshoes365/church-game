@@ -169,7 +169,8 @@ interface Props {
 export function HostScene3D({ players, status, correctAnswer, correctPlayerIds, positions, zones = DEFAULT_ZONES, surprise = null }: Props) {
   const revealing = status === 'reveal' && correctAnswer != null;
   // 구름 안개: 문제 중에는 친구들이 안 보인다 (정답 공개 때 안개가 걷히며 한꺼번에 보인다).
-  const hideCharacters = status === 'question' && surprise?.kind === 'fog';
+  // 구름 안개: 캐릭터는 그대로 그리고, 떠다니는 불투명 구름이 아래 친구만 가린다 (틈새로 보임).
+  const fogActive = status === 'question' && surprise?.kind === 'fog';
   const canvasHeight = useThree((state) => state.size.height);
   const lobby = status === 'lobby';
 
@@ -232,7 +233,7 @@ export function HostScene3D({ players, status, correctAnswer, correctPlayerIds, 
         );
       })}
 
-      {!hideCharacters && players.map((p, index) => {
+      {players.map((p, index) => {
         const { x, y, z } = spots[index];
         const pos = positions[p.id];
         const isCorrect = correctPlayerIds ? correctPlayerIds.includes(p.id) : p.side === correctAnswer;
@@ -251,6 +252,7 @@ export function HostScene3D({ players, status, correctAnswer, correctPlayerIds, 
             reveal={reveal}
             scale={1.5}
             facing={0}
+            fogCheck={fogActive}
           />
         );
       })}

@@ -19,7 +19,7 @@ export const SURPRISE_TEXT: Record<SurpriseKind, SurpriseText> = {
   },
   fog: {
     title: '구름 안개',
-    rule: '친구들이 안 보여요. 내 폰 지도에서 내 자리를 보고 스스로 골라요!',
+    rule: '움직이는 구름 사이 틈으로 친구 자리를 살펴봐요!',
     calm: null,
     short: '구름 안개',
   },

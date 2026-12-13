@@ -2,13 +2,14 @@
 //  - ice   : 바닥 전체에 서리 낀 하늘색 얼음판(균열·가장자리 서리·비스듬한 반짝임) + 눈송이 + 가장자리 얼음 결정.
 //            마지막 3초에 녹아 사라진다. 이미지 파일 없이 CanvasTexture 로 그린다.
 //  - jelly : 바닥이 분홍 젤리처럼 살짝 출렁인다. 마지막 3초에 사라진다.
-//  - fog   : 불투명한 뭉게구름이 무대 바닥을 빈틈없이 덮는다. 캐릭터·이름표는 HostScene3D 에서 아예 그리지 않는다.
+//  - fog   : 불투명한 뭉게구름이 무대 위를 듬성듬성 떠다닌다. 구름 아래 친구만 가려지고 틈새로는 보인다.
 //            무섭지 않게 밝은 흰색·연하늘색 구름만 쓴다. 높은 O/X 간판은 구름 위로 남는다.
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { SurpriseKind } from '../protocol';
 import { coneGeometry } from './shared';
+import { FOG_CLUSTERS, fogClusterAt } from './fogClouds';
 
 // Terrain 블록이 덮는 범위 (x -8.5..8.5, z -1.5..9.5)
 const FLOOR = { x: 0, z: 4, w: 17, d: 11 };
@@ -328,59 +329,57 @@ function JellyFloor({ calm }: { calm: boolean }) {
 }
 
 // ───────── 구름 안개 ─────────
-// 불투명(transparent:false) 구름 덩어리를 두 겹으로 촘촘히 깔아 바닥·캐릭터 자리를 완전히 가린다.
+// 불투명(transparent:false) 뭉게구름 덩어리 9개가 무대 위를 듬성듬성 떠다닌다.
+// 바닥의 절반쯤만 덮고 사이사이 빈틈이 있어서, 구름 사이로 친구 자리를 살펴볼 수 있다.
+// 구름 아래 캐릭터는 불투명 구름에 가려지고, HTML 이름표는 VoxelCharacter 가 fogClouds 계산으로 숨긴다.
 // 나타날 때는 투명도가 아니라 크기가 자라며 올라온다 (중간에도 비쳐 보이지 않음).
 
-const CLOUD_X = { min: -8.9, max: 8.9 };
-const CLOUD_Z = { min: 0.2, max: 9.9 }; // 뒤쪽 O/X 간판(z -1.15)은 구름 밖에 남긴다
-
 interface FogPuff {
-  x: number;
-  y: number;
-  z: number;
+  cluster: number;
+  dx: number;
+  dy: number;
+  dz: number;
   r: number;
-  ph: number;
-  amp: number;
-  sp: number;
+  alt: boolean;
 }
 
-const FOG_PUFFS: FogPuff[] = (() => {
-  const r = rng(909);
-  const list: FogPuff[] = [];
-  const layer = (stepX: number, stepZ: number, y: number, rad: number, offX: number) => {
-    for (let z = CLOUD_Z.min; z <= CLOUD_Z.max + 0.01; z += stepZ) {
-      for (let x = CLOUD_X.min + offX; x <= CLOUD_X.max + 0.01; x += stepX) {
-        list.push({ x: x + (r() - 0.5) * 0.5, y: y + (r() - 0.5) * 0.18, z: z + (r() - 0.5) * 0.4, r: rad * (0.85 + r() * 0.4), ph: r() * 6.28, amp: 0.1 + r() * 0.12, sp: 0.5 + r() * 0.5 });
-      }
-    }
-  };
-  layer(1.5, 1.4, 0.95, 1.5, 0); // 아래 층: 크고 촘촘
-  layer(1.7, 1.5, 1.55, 1.25, 0.8); // 위 층: 어긋나게 올려 뭉게뭉게
-  layer(2.4, 2.2, 2.05, 0.95, 0.4); // 꼭대기 몽실
-  return list;
-})();
+// 덩어리 하나를 이루는 뭉게 (가운데 + 둘레)
+const FOG_PUFFS: FogPuff[] = FOG_CLUSTERS.flatMap((c, ci) => {
+  const puffs: FogPuff[] = [{ cluster: ci, dx: 0, dy: 0.1, dz: 0, r: Math.min(c.sx, c.sz) * 0.74, alt: false }];
+  const n = 6;
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2 + ci * 0.5;
+    puffs.push({
+      cluster: ci,
+      dx: Math.cos(a) * c.sx * 0.5,
+      dy: (k % 2 === 0 ? 0 : -0.08) - 0.02,
+      dz: Math.sin(a) * c.sz * 0.5,
+      r: Math.min(c.sx, c.sz) * 0.55,
+      alt: k % 2 === 1,
+    });
+  }
+  puffs.push({ cluster: ci, dx: c.sx * 0.1, dy: 0.55, dz: -c.sz * 0.05, r: Math.min(c.sx, c.sz) * 0.5, alt: true });
+  return puffs;
+});
 
 const cloudGeometry = new THREE.IcosahedronGeometry(1, 2);
 
 function FogLayer() {
   const matA = useMemo(() => new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, metalness: 0, emissive: '#ffffff', emissiveIntensity: 0.55, transparent: false }), []);
   const matB = useMemo(() => new THREE.MeshStandardMaterial({ color: '#f2f8ff', roughness: 1, metalness: 0, emissive: '#eaf4ff', emissiveIntensity: 0.5, transparent: false }), []);
-  const baseMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#f4f9ff', transparent: false }), []);
   const refA = useRef<THREE.InstancedMesh>(null);
   const refB = useRef<THREE.InstancedMesh>(null);
-  const baseRef = useRef<THREE.Mesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
   const fade = useFade(1, 2.2);
-  const aList = useMemo(() => FOG_PUFFS.filter((_, i) => i % 2 === 0), []);
-  const bList = useMemo(() => FOG_PUFFS.filter((_, i) => i % 2 === 1), []);
+  const aList = useMemo(() => FOG_PUFFS.filter((p) => !p.alt), []);
+  const bList = useMemo(() => FOG_PUFFS.filter((p) => p.alt), []);
 
   useEffect(
     () => () => {
       matA.dispose();
       matB.dispose();
-      baseMat.dispose();
     },
-    [matA, matB, baseMat],
+    [matA, matB],
   );
 
   useFrame((state, dt) => {
@@ -390,11 +389,11 @@ function FogLayer() {
     const place = (mesh: THREE.InstancedMesh | null, list: FogPuff[]) => {
       if (!mesh) return;
       list.forEach((p, i) => {
-        const drift = Math.sin(t * 0.25 * p.sp + p.ph) * 0.45; // 좌우로 느리게 떠다님 (빈틈이 안 생기는 폭)
-        const bob = Math.sin(t * 0.8 * p.sp + p.ph) * p.amp;
-        dummy.position.set(p.x + drift, p.y * grow + bob - 0.2 * (1 - grow), p.z + Math.cos(t * 0.2 * p.sp + p.ph) * 0.25);
+        const c = FOG_CLUSTERS[p.cluster];
+        const at = fogClusterAt(c, t);
+        dummy.position.set(at.x + p.dx * grow, at.y * grow + p.dy * grow - 0.3 * (1 - grow), at.z + p.dz * grow);
         const s = p.r * grow;
-        dummy.scale.set(s * 1.1, s * 0.62, s);
+        dummy.scale.set(s * 1.15, s * 0.78, s);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
       });
@@ -402,17 +401,12 @@ function FogLayer() {
     };
     place(refA.current, aList);
     place(refB.current, bList);
-    if (baseRef.current) baseRef.current.visible = f > 0.5; // 구름이 어느 정도 자란 뒤에 바닥 덮개를 깐다
   });
 
   return (
     <group>
-      {/* 구름 사이로 아래 바닥이 새지 않게 받치는 불투명 덮개 */}
-      <mesh ref={baseRef} position={[0, 0.75, (CLOUD_Z.min + CLOUD_Z.max) / 2]} rotation={[-Math.PI / 2, 0, 0]} material={baseMat} visible={false}>
-        <planeGeometry args={[CLOUD_X.max - CLOUD_X.min, CLOUD_Z.max - CLOUD_Z.min]} />
-      </mesh>
-      <instancedMesh ref={refA} args={[cloudGeometry, matA, aList.length]} frustumCulled={false} />
-      <instancedMesh ref={refB} args={[cloudGeometry, matB, bList.length]} frustumCulled={false} />
+      <instancedMesh ref={refA} args={[cloudGeometry, matA, aList.length]} frustumCulled={false} castShadow />
+      <instancedMesh ref={refB} args={[cloudGeometry, matB, bList.length]} frustumCulled={false} castShadow />
     </group>
   );
 }

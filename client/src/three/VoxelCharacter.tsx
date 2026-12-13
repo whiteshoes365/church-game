@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
@@ -7,6 +7,7 @@ import { coneGeometry, getMaterial, sphereGeometry, unitBoxGeometry } from './sh
 import type { Cosmetics, Gait, MoveState } from '../protocol';
 import { OutfitOverlay, outfitMaterials, ShopExtra, ShopHat, SHOP_HAT_IDS } from './Cosmetics3D';
 import { ArkAnimal3D } from './ArkAnimal3D';
+import { fogCoversXZ } from './fogClouds';
 
 const HAT_TYPES: HatType[] = ['none', 'cap', 'crown', 'helmet', 'flower', 'visor'];
 const PANTS_COLOR = '#2f3b52';
@@ -168,6 +169,7 @@ interface Props {
   labelLift?: number; // 이웃 이름표와 겹치지 않게 위로 올리는 높이
   gait?: Gait; // 뛰기·기어가기를 켠 동안 이름표 위에 표시
   celebrate?: boolean; // 시상대처럼 반응 동작(환호)을 시간 제한 없이 계속할 때
+  fogCheck?: boolean; // 구름 안개: 구름 아래(시선이 구름을 지남)면 이름표를 숨긴다
 }
 
 const GAIT_LABELS: Record<Gait, string> = { run: '뛰기!', crawl: '기어가기' };
@@ -187,6 +189,7 @@ export function VoxelCharacter({
   labelLift = 0,
   gait,
   celebrate = false,
+  fogCheck = false,
 }: Props) {
   const { skin, body, hat } = decodeAvatar(avatarId);
   const skinColor = SKIN_TONES[skin];
@@ -234,6 +237,26 @@ export function VoxelCharacter({
   const shoeMat = useMemo(() => getMaterial(SHOE_COLOR), []);
   // 표정: 맞히면 웃음, 틀리면 실망, 평소(다음 문제가 시작되면)에는 기본
   const expression: Expression = reveal === 'correct' ? 'happy' : reveal === 'wrong' ? 'sad' : 'neutral';
+
+  // 구름 안개: 이름표는 HTML 겹침이라 구름 위에 떠 버린다. 시선이 구름을 지나면 이름표를 숨긴다.
+  const [fogHidden, setFogHidden] = useState(false);
+  const fogHiddenRef = useRef(false);
+  const fogPoint = useMemo(() => new THREE.Vector3(), []);
+  useFrame((state) => {
+    const outer = outerRef.current;
+    if (!outer) return;
+    let hidden = false;
+    if (fogCheck) {
+      outer.getWorldPosition(fogPoint);
+      // 이름표는 HTML 겹침이라 구름 위에 떠 버린다. 캐릭터 자리가 구름 덩어리 안이면 이름표를 숨긴다.
+      // 카메라는 앞쪽 위에서 보므로, 캐릭터보다 앞(카메라 쪽)에 있는 구름도 가릴 수 있어 앞쪽으로 조금 넓게 본다.
+      hidden = fogCoversXZ(fogPoint.x, fogPoint.z, state.clock.elapsedTime);
+    }
+    if (hidden !== fogHiddenRef.current) {
+      fogHiddenRef.current = hidden;
+      setFogHidden(hidden);
+    }
+  });
 
   useFrame((state, delta) => {
     const outer = outerRef.current;
@@ -416,7 +439,7 @@ export function VoxelCharacter({
       {cosmetics?.pet && <ArkAnimal3D species={cosmetics.pet} />}
 
       {/* 이름표는 몸이 숙여져도(뛰기·기어가기) 같이 눕지 않게 바깥 그룹에 둔다 */}
-      {showLabel && nickname && (
+      {showLabel && nickname && !fogHidden && (
         <Html position={[0, nameTagHeight(!!shopHat, labelLift), 0]} center distanceFactor={NAME_TAG_DISTANCE_FACTOR} occlude={false}>
           <div className="voxel-name-wrap">
             {gait && <div className={`gait-chip ${gait} ${labelSmall ? 'small' : ''}`}>{GAIT_LABELS[gait]}</div>}
