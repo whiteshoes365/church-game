@@ -11,6 +11,8 @@ import { questionLeftMs } from '../roomTime';
 import { QuestionTimerBar } from './QuestionTimerBar';
 import { music } from '../music';
 import { FloorDecal } from './FloorDecal';
+import { SurpriseBanner, SurpriseTeaser, useSurpriseState } from './SurpriseBanner';
+import { SURPRISE_TEXT } from '../surprise';
 
 const HostCanvas3D = lazy(() => import('../three/HostCanvas3D'));
 const ResultCanvas3D = lazy(() => import('../three/ResultCanvas3D'));
@@ -84,6 +86,9 @@ export function QuestionBanners({ room, now }: { room: RoomSnapshot; now: number
             {room.question.category && (
               <span className={`badge badge-category ${CATEGORY_CLASS[room.question.category]}`}>{CATEGORY_LABELS[room.question.category]}</span>
             )}
+            {room.question.surprise && (
+              <span className={`badge badge-surprise surprise-${room.question.surprise.kind}`}>이변 · {SURPRISE_TEXT[room.question.surprise.kind].short}</span>
+            )}
             {paused && <span className="badge badge-paused">잠깐 멈춤 · {Math.ceil(questionLeftMs(room, now) / 1000)}초 남음</span>}
             <QuestionTimerBar room={room} />
           </div>
@@ -107,6 +112,7 @@ export function QuestionBanners({ room, now }: { room: RoomSnapshot; now: number
                 {room.lastResult.explanation}
               </p>
             )}
+            <SurpriseTeaser room={room} className="surprise-teaser-banner" />
           </div>
         </div>
       )}
@@ -258,6 +264,8 @@ export function RoomStage({ room, positions }: { room: RoomSnapshot; positions: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revealing]);
 
+  const surprise = useSurpriseState(room);
+  const fogHides = room.status === 'question' && surprise?.kind === 'fog';
   const showResultLayer = finished && webglAvailable;
   const keepPlayLayer = !showResultLayer || !resultReady;
 
@@ -280,17 +288,18 @@ export function RoomStage({ room, positions }: { room: RoomSnapshot; positions: 
               correctPlayerIds={finished ? undefined : room.lastResult?.correctPlayerIds}
               positions={positions}
               zones={room.zones}
+              surprise={room.status === 'question' ? surprise : null}
             />
           </div>
         </Suspense>
       )}
       {!webglAvailable && (
-        <div className={`map-area ${MAP_CLASS[room.map]}`}>
+        <div className={`map-area ${MAP_CLASS[room.map]} ${surprise && !surprise.calm ? `surprise-flat-${surprise.kind}` : ''}`}>
           {room.status !== 'lobby' && room.status !== 'finished' && (
             <FlatZones room={room} />
           )}
           <div className="map-avatars">
-            {room.players.map((p) => {
+            {!fogHides && room.players.map((p) => {
               const pos = flatPosition(room, p, positions[p.id]);
               return (
                 <div key={p.id} className="map-avatar" style={{ left: pos.left, top: pos.top }}>
@@ -310,6 +319,7 @@ export function RoomStage({ room, positions }: { room: RoomSnapshot; positions: 
           <small>정답을 공개한 문제가 없어 시상대를 비워 두었어요</small>
         </div>
       )}
+      {room.status === 'question' && <SurpriseBanner room={room} variant="stage" />}
       {room.status === 'question' && room.question?.paused && (
         <div className="stage-paused" role="status">
           <b>잠깐 멈춤</b>

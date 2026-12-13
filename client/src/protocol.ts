@@ -220,6 +220,14 @@ export interface GroupData {
   ark: ClassArk & { weeksPerEgg: number };
 }
 
+// 이변 라운드(깜짝 무대): 3문제마다 한 번. ice = 꽁꽁 얼음 바닥, fog = 구름 안개, jelly = 통통 젤리 바닥
+export type SurpriseKind = 'ice' | 'fog' | 'jelly';
+
+export interface QuestionSurprise {
+  kind: SurpriseKind;
+  calmMs: number; // 마지막 몇 ms 는 움직임 효과가 꺼진다 (얼음·젤리)
+}
+
 export interface QuestionSnapshot {
   index: number;
   total: number;
@@ -228,6 +236,8 @@ export interface QuestionSnapshot {
   deadline: number | null;
   paused?: boolean; // 선생님이 문제 시간을 멈춤
   remainingMs?: number | null; // 멈춘 동안 남아 있는 시간
+  surprise?: QuestionSurprise | null; // 이 문제가 이변 라운드면
+  nextIsSurprise?: boolean; // 정답 공개 중: 다음 문제가 이변 라운드인지
   answer?: 'O' | 'X'; // 리모컨에만 내려오는 정답 (공개 전)
   explanation?: string | null; // 리모컨에만
 }
@@ -317,6 +327,7 @@ export interface RoomSnapshot {
   prevQuestion?: { index: number; text: string } | null; // 진행자·리모컨만: 직전 문제 (신고용)
   groupCode?: string | null;
   team?: TeamState;
+  surprise?: { enabled: boolean; every: number }; // 이변 라운드 켜짐 여부 (every 문제마다)
   finalResult?: FinalResult | null;
 }
 

@@ -15,6 +15,8 @@ import { ArkAnimalIcon, ArkEggIcon } from '../components/ArkAnimalIcon';
 import { speciesName } from '../ark';
 import { LegalFooter } from '../components/LegalFooter';
 import { QuestionTimerBar } from '../components/QuestionTimerBar';
+import { SurpriseBanner, SurpriseTeaser, useSurpriseState } from '../components/SurpriseBanner';
+import { SURPRISE_TEXT } from '../surprise';
 import { questionLeftMs, useQuestionClock } from '../roomTime';
 import { ControlModeSelector } from '../components/ControlModeSelector';
 import { chooseDir, loadControlMode, newInputState, saveControlMode, usesJoystick, usesMapDrag, type ControlMode, type InputState, type Vec2 } from '../controlMode';
@@ -412,6 +414,8 @@ export function PlayerRoom() {
   const avatar = useMemo(() => encodeAvatar(avatarConfig), [avatarConfig]);
   const [error, setError] = useState<string | null>(null);
   const now = useQuestionClock(room);
+  // 이변 라운드(얼음·안개·젤리) 지금 상태. 마지막 3초에는 calm=true 로 바뀐다.
+  const surprise = useSurpriseState(room);
   const [attendance, setAttendance] = useState<AttendanceResult | null>(null);
   const [gait, setGait] = useState<GaitView>(INITIAL_GAIT);
   const webglAvailable = useMemo(() => isWebGLAvailable(), []);
@@ -643,10 +647,14 @@ export function PlayerRoom() {
                     {CATEGORY_LABELS[room.question.category]}
                   </span>
                 )}
+                {room.question.surprise && (
+                  <span className={`badge badge-surprise surprise-${room.question.surprise.kind}`}>이변 · {SURPRISE_TEXT[room.question.surprise.kind].short}</span>
+                )}
                 {room.question.paused && (
                   <span className="badge badge-paused">잠깐 멈춤 · {Math.ceil(questionLeftMs(room, now) / 1000)}초 남음</span>
                 )}
               </div>
+              <SurpriseBanner room={room} variant="phone" />
               <p className="question-text">{room.question.text}</p>
               <QuestionTimerBar room={room} />
             </div>
@@ -661,6 +669,8 @@ export function PlayerRoom() {
               onPickZone={answered ? undefined : answer}
               dragEnabled={usesMapDrag(controlMode)}
               onDragTarget={setMapTarget}
+              hideOthers={surprise?.kind === 'fog'}
+              surprise={surprise && !surprise.calm ? surprise.kind : null}
             />
 
             <p className="play-hint">{(answered ? PLAY_HINT_ANSWERED : PLAY_HINT)[controlMode]}</p>
@@ -704,6 +714,7 @@ export function PlayerRoom() {
               </p>
             )}
             <p>내 점수: {me?.score ?? 0}점</p>
+            <SurpriseTeaser room={room} />
             <p className="subtitle">선생님이 다음 문제를 준비하고 있어요.</p>
             {room.question && room.question.text && (
               <QuestionReportButton

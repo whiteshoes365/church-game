@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { gameSocket } from '../ws';
+import { SurpriseToggle } from '../components/SurpriseToggle';
 import type { PlayerSnapshot, RoomSnapshot, PlayerPosition } from '../protocol';
 import { loadGroupSession, normalizeGroupCode, saveGroupSession } from '../groupSession';
 import { controlKeys, hostCredentials } from '../hostKeys';
@@ -325,6 +326,7 @@ export function HostRoom() {
 
           {canSetup && (
             <div className="setup-panel">
+              <SurpriseToggle room={room} />
               <div className="setup-row">
                 <b>팀 대결</b>
                 <button className={`btn btn-sm ${team ? 'btn-primary' : ''}`} onClick={() => gameSocket.send('setTeamMode', { roomId, enabled: !team })}>

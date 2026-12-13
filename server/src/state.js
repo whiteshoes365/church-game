@@ -32,6 +32,23 @@ export const JUMP_COOLDOWN_MS = 600;
 const SEPARATION_DIST = 0.6; // avatars start pushing apart below this distance
 export const PHYSICS_TICK_MS = 50; // ~20 Hz authoritative simulation
 
+// ---- 이변 라운드 (깜짝 무대) ----
+// 3문제마다 한 번(3·6·9번째 문제) 무대 규칙이 잠깐 바뀐다. 정답을 아는 친구가 조작 때문에
+// 억울하게 틀리지 않도록, 움직임을 바꾸는 효과(얼음·젤리)는 마지막 SURPRISE_CALM_MS 동안 꺼진다.
+// 바람·구역 뒤바뀜처럼 내 뜻과 상관없이 자리를 옮기는 효과는 넣지 않았다.
+//  - ice   꽁꽁 얼음 바닥: 천천히 빨라지고, 손을 떼도 조금 미끄러진다.
+//  - fog   구름 안개: 큰 화면에서 친구들이 안 보이고, 학생 폰에는 내 자리만 온다 (눈치 보기 금지).
+//          O/X 바닥과 간판은 그대로 보이고, 정답 공개 때 안개가 걷힌다.
+//  - jelly 통통 젤리 바닥: 점프가 아주 높아진다 (채점과 상관없는 재미).
+export const SURPRISE_EVERY = 3;
+export const SURPRISE_CALM_MS = 3000;
+export const SURPRISE_KINDS = ['ice', 'fog', 'jelly'];
+export const ICE_ACCEL = 2.4; // 1/초: 조이스틱 방향으로 속도가 따라붙는 빠르기 (클수록 덜 미끄러움)
+export const ICE_FRICTION = 1.1; // 1/초: 손을 뗐을 때 미끄러지다 멈추는 빠르기
+export const ICE_ARRIVE_GAIN = 1.2; // O/X 버튼 자동 걷기: 목표가 가까워질수록 이만큼 천천히 (넘어가지 않게)
+export const JELLY_JUMP_SPEED = 7.2;
+export const JELLY_GRAVITY = -8.5;
+
 // 블록 색 팀 (최대 4팀). 이름·색은 모두 직접 지은 것.
 export const TEAM_DEFS = [
   { id: 'red', name: '빨강 벽돌팀', color: '#e2483d' },
@@ -133,6 +150,7 @@ function createMotion() {
     y: 0,
     vy: 0,
     input: { x: 0, z: 0 },
+    vel: { x: 0, z: 0 }, // 얼음 바닥에서만 쓰는 미끄러지는 속도
     sens: 1, // 조이스틱 감도 배율 (폰 설정, 1 = 예전 속도)
     // 지금 켜져 있는 기술('run' | 'crawl' | null)과 끝나는 시각, 기술별 다시 쓸 수 있는 시각
     gait: { mode: null, until: 0, readyAt: { run: 0, crawl: 0 } },
@@ -323,9 +341,59 @@ export function setAutoWalkTarget(room, deviceId, zone) {
   player.motion.autoTarget = { x: slot.x, z: slot.z };
 }
 
+// 몇 번째 문제가 이변 라운드인지 미리 정한다: 3·6·9번째 … 문제. 종류는 섞어서 돌아가며 쓴다
+// (한 판에 같은 이변이 연달아 나오지 않게). 꺼져 있으면 모두 null.
+export function planSurprises(count, enabled = true, kinds = SURPRISE_KINDS) {
+  const plan = [];
+  let bag = [];
+  let last = null;
+  for (let i = 0; i < count; i++) {
+    if (!enabled || (i + 1) % SURPRISE_EVERY !== 0) {
+      plan.push(null);
+      continue;
+    }
+    if (bag.length === 0) {
+      bag = shuffle(kinds);
+      if (bag.length > 1 && bag[0] === last) bag.push(bag.shift()); // 새로 섞은 첫 번째가 직전과 같으면 뒤로
+    }
+    last = bag.shift();
+    plan.push(last);
+  }
+  return plan;
+}
+
+// 지금 문제가 이변 라운드라면 { kind, calm }. calm = 마지막 3초(움직임 효과가 꺼지는 때).
+// 멈춘 동안에는 멈춘 순간의 남은 시간으로 판단한다.
+export function activeSurprise(room, now = Date.now()) {
+  if (room.status !== 'question') return null;
+  const kind = room.surprises?.[room.currentIndex] ?? null;
+  if (!kind) return null;
+  const left = room.paused ? (room.remainingMs ?? 0) : Math.max(0, (room.deadline ?? now) - now);
+  return { kind, calm: left <= SURPRISE_CALM_MS };
+}
+
+// 위치 방송을 누가 받느냐에 따라 거른다. 구름 안개 문제에서 학생 폰은 자기 자리만 받는다
+// (친구들이 어디 섰는지 보고 따라가지 못하게). 진행자·송출 화면은 모두 받는다 (화면에서 숨긴다).
+export function positionsForViewer(room, viewerDeviceId = null, list = serializePositions(room)) {
+  if (viewerDeviceId === null) return list;
+  if (activeSurprise(room)?.kind !== 'fog') return list;
+  return list.filter((p) => p.id === viewerDeviceId);
+}
+
+export function setSurpriseMode(room, enabled) {
+  if (room.status !== 'lobby' && room.status !== 'finished') {
+    throw new Error('이변 라운드는 게임 시작 전에만 켜고 끌 수 있어요.');
+  }
+  room.surprise.enabled = !!enabled;
+}
+
 export function tickRoomPhysics(room, dtMs, now = Date.now()) {
   const dt = dtMs / 1000;
   const players = [...room.players.values()];
+  // 이번 틱에 켜져 있는 이변 (마지막 3초에는 움직임 효과가 꺼진다).
+  const surprise = activeSurprise(room, now);
+  const ice = surprise?.kind === 'ice' && !surprise.calm;
+  const jelly = surprise?.kind === 'jelly' && !surprise.calm;
 
   for (const player of players) {
     const m = player.motion;
@@ -337,6 +405,7 @@ export function tickRoomPhysics(room, dtMs, now = Date.now()) {
     let moving = false;
     let autoWalking = false;
 
+    let autoDist = 0;
     if (m.autoTarget) {
       const dx = m.autoTarget.x - m.pos.x;
       const dz = m.autoTarget.z - m.pos.z;
@@ -348,6 +417,7 @@ export function tickRoomPhysics(room, dtMs, now = Date.now()) {
         dirZ = dz / dist;
         moving = true;
         autoWalking = true;
+        autoDist = dist;
       }
     } else {
       const mag = Math.hypot(m.input.x, m.input.z);
@@ -359,24 +429,51 @@ export function tickRoomPhysics(room, dtMs, now = Date.now()) {
       }
     }
 
-    if (moving) {
-      // 손으로 움직일 때의 최고 속도는 지금 켜져 있는 걸음걸이가 정한다 (기본은 걷기).
-      const speed = autoWalking ? AUTO_WALK_SPEED : (gait ? GAIT_SPEEDS[gait] : WALK_SPEED) * (m.sens || 1);
-      m.pos.x += dirX * speed * dt;
-      m.pos.z += dirZ * speed * dt;
+    // 손으로 움직일 때의 최고 속도는 지금 켜져 있는 걸음걸이가 정한다 (기본은 걷기).
+    const speed = autoWalking ? AUTO_WALK_SPEED : (gait ? GAIT_SPEEDS[gait] : WALK_SPEED) * (m.sens || 1);
+    if (ice) {
+      // 얼음: 바로 그 속도가 되지 않고 천천히 따라붙는다. 손을 떼면 조금 미끄러지다 멈춘다.
+      // 최고 속도는 평소와 같다 (얼음이 더 빠르게 만들지는 않는다).
+      const want = autoWalking ? Math.min(speed, autoDist * ICE_ARRIVE_GAIN + 0.05) : speed;
+      const tx = moving ? dirX * want : 0;
+      const tz = moving ? dirZ * want : 0;
+      const k = 1 - Math.exp(-(moving ? ICE_ACCEL : ICE_FRICTION) * dt);
+      m.vel.x += (tx - m.vel.x) * k;
+      m.vel.z += (tz - m.vel.z) * k;
+      if (!moving && Math.hypot(m.vel.x, m.vel.z) < 0.05) {
+        m.vel.x = 0;
+        m.vel.z = 0;
+      }
+      const bx = m.pos.x + m.vel.x * dt;
+      const bz = m.pos.z + m.vel.z * dt;
+      m.pos.x = bx;
+      m.pos.z = bz;
       clampToBounds(m.pos);
+      // 벽에 닿으면 그쪽으로 미끄러지던 속도는 없어진다.
+      if (m.pos.x !== bx) m.vel.x = 0;
+      if (m.pos.z !== bz) m.vel.z = 0;
+      moving = Math.hypot(m.vel.x, m.vel.z) > 0.1;
+    } else {
+      // 얼음이 아니면(또는 마지막 3초에 녹았으면) 미끄러지던 속도는 바로 없어진다.
+      m.vel.x = 0;
+      m.vel.z = 0;
+      if (moving) {
+        m.pos.x += dirX * speed * dt;
+        m.pos.z += dirZ * speed * dt;
+        clampToBounds(m.pos);
+      }
     }
 
     if (m.jumpRequested) {
       m.jumpRequested = false;
       if (!m.jumping && now >= m.jumpCooldownUntil) {
         m.jumping = true;
-        m.vy = JUMP_SPEED;
+        m.vy = jelly ? JELLY_JUMP_SPEED : JUMP_SPEED;
         m.jumpCooldownUntil = now + JUMP_COOLDOWN_MS;
       }
     }
     if (m.jumping) {
-      m.vy += GRAVITY * dt;
+      m.vy += (jelly ? JELLY_GRAVITY : GRAVITY) * dt;
       m.y += m.vy * dt;
       if (m.y <= 0) {
         m.y = 0;
@@ -498,7 +595,7 @@ export function clampQuestionCount(level, count) {
   return Math.max(1, Math.min(wanted, bank));
 }
 
-export function createRoom({ churchId, title, map, capacity, questionSeconds, level, questionCount, pin, hostPassword }) {
+export function createRoom({ churchId, title, map, capacity, questionSeconds, level, questionCount, pin, hostPassword, surprise }) {
   const church = getChurch(churchId);
   if (!church) throw new Error('교회를 찾을 수 없어요.');
   const roomHostPassword = normalizeHostPassword(hostPassword);
@@ -542,6 +639,8 @@ export function createRoom({ churchId, title, map, capacity, questionSeconds, le
     questionDurationMs: questionSeconds ? Math.max(1000, Math.round(Number(questionSeconds) * 1000)) : QUESTION_DURATION_MS,
     groupCode: null, // 출석·달란트를 기록할 반 코드 (교사 PIN 확인 후에만 연결)
     team: { enabled: false, count: 2, bonus: DEFAULT_TEAM_BONUS },
+    surprise: { enabled: surprise !== false }, // 이변 라운드 (기본 켜짐)
+    surprises: [], // 문제 순서별 이변 종류 (startQuiz 때 정함)
     finalResult: null, // 게임이 끝나면 채워지는 결과 요약 (MVP, 팀 승패, 달란트)
   };
   rooms.set(room.id, room);
@@ -594,6 +693,7 @@ export function startQuiz(room, questionCount) {
   // 숨김은 문제를 뽑는 이 시점에만 본다 — 이미 진행 중인 방의 문제는 중간에 빼지 않는다.
   room.questions = selectQuizQuestions({ level: room.level, count, excludeIds, hiddenIds: hiddenQuestionIds() });
   recordPlayedForChurch(room.churchId, room.questions.map((q) => q.id));
+  room.surprises = planSurprises(room.questions.length, room.surprise.enabled);
   room.currentIndex = -1;
   room.lastResult = null;
   room.finalResult = null;
@@ -800,9 +900,14 @@ export function serializeRoom(room, { forHost = false, view } = {}) {
             deadline: room.deadline,
             paused: !!room.paused,
             remainingMs: room.paused ? room.remainingMs : null,
+            // 이변 라운드: 종류와 "마지막 몇 ms 는 효과 없음"
+            surprise: room.surprises?.[room.currentIndex] ? { kind: room.surprises[room.currentIndex], calmMs: SURPRISE_CALM_MS } : null,
+            // 정답 공개 중에 "다음 문제는 이변 라운드!" 예고용
+            nextIsSurprise: room.status === 'reveal' && !!room.surprises?.[room.currentIndex + 1],
             ...(v === 'remote' && q ? { answer: q.answer, explanation: q.explanation ?? null } : {}),
           }
         : null,
+    surprise: { enabled: room.surprise.enabled, every: SURPRISE_EVERY },
     lastResult: room.lastResult,
     // 진행자 화면·리모컨에만: 직전 문제 (문제 신고에서 "직전 문제"를 고를 때 보여 준다).
     ...(staff && prevQuestionOf(room) ? { prevQuestion: prevQuestionOf(room) } : {}),
