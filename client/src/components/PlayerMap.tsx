@@ -3,7 +3,7 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import { isDragMove, mapPointToWorld, type Vec2 } from '../controlMode';
 import { AvatarIcon } from './AvatarIcon';
 import { FloorDecal } from './FloorDecal';
-import type { PlayerPosition, PlayerSnapshot, Rect, Zones } from '../protocol';
+import type { PlayerPosition, PlayerSnapshot, Rect, SurpriseKind, Zones } from '../protocol';
 
 // Fallbacks mirror MAP_BOUNDS / ZONES in server/src/state.js; the server also
 // sends them on every room snapshot.
@@ -30,6 +30,10 @@ interface Props {
   dragEnabled?: boolean;
   /** 끄는 동안 손가락 자리(월드 좌표). 손을 떼면 null. */
   onDragTarget?: (target: Vec2 | null) => void;
+  /** 이변 라운드 '구름 안개': 나만 보이고 친구들은 숨긴다 (서버도 내 자리만 보낸다). */
+  hideOthers?: boolean;
+  /** 이변 라운드 바닥 색 (얼음·젤리·안개). 마지막 3초처럼 효과가 꺼지면 null. */
+  surprise?: SurpriseKind | null;
 }
 
 const ME_SIZE = 30;
@@ -129,7 +133,8 @@ function placeNames(
 
 /** Top-down 2D view of the quiz floor: x runs left to right, z runs top to bottom
  *  (joystick "down" = +z), so it matches what the joystick does. */
-export function PlayerMap({ bounds = DEFAULT_BOUNDS, zones = DEFAULT_ZONES, players, positions, meId, onPickZone, correctAnswer, correctPlayerIds, className, dragEnabled, onDragTarget }: Props) {
+export function PlayerMap({ bounds = DEFAULT_BOUNDS, zones = DEFAULT_ZONES, players: allPlayers, positions, meId, onPickZone, correctAnswer, correctPlayerIds, className, dragEnabled, onDragTarget, hideOthers, surprise }: Props) {
+  const players = hideOthers ? allPlayers.filter((p) => p.id === meId) : allPlayers;
   const w = bounds.xmax - bounds.xmin;
   const h = bounds.zmax - bounds.zmin;
   const fx = (x: number) => Math.max(0, Math.min(1, (x - bounds.xmin) / w));
@@ -199,7 +204,7 @@ export function PlayerMap({ bounds = DEFAULT_BOUNDS, zones = DEFAULT_ZONES, play
   return (
     <div
       ref={mapRef}
-      className={'player-map ' + (className ?? '') + (dragEnabled ? ' drag-on' : '')}
+      className={'player-map ' + (className ?? '') + (dragEnabled ? ' drag-on' : '') + (surprise ? ` surprise-map-${surprise}` : '')}
       aria-label="퀴즈 지도"
       onPointerDown={(e) => {
         if (!dragEnabled || dragRef.current) return;

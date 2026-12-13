@@ -13,6 +13,8 @@ import type { PlayerSnapshot, RoomSnapshot } from '../protocol';
 import { questionLeftMs, useQuestionClock } from '../roomTime';
 import { useRoomMusic } from '../useRoomMusic';
 import { gameSocket } from '../ws';
+import { SurpriseToggle } from '../components/SurpriseToggle';
+import { SURPRISE_TEXT } from '../surprise';
 import { StaffQuestionReports } from '../components/QuestionReport';
 
 type ZoneCounts = { O: number; X: number; none: number };
@@ -290,6 +292,7 @@ export function RemoteRoom() {
               </button>
             )}
           </div>
+          {canSetup && <SurpriseToggle room={room} />}
           {room.groupCode && (
             <a className="btn btn-sm" href={`#/host/group/${encodeURIComponent(room.groupCode)}`}>
               출석 · 달란트
@@ -305,6 +308,10 @@ export function RemoteRoom() {
                 문제 {q.index + 1} / {q.total}
               </span>
               {q.category && <span className={`badge badge-category ${CATEGORY_CLASS[q.category]}`}>{CATEGORY_LABELS[q.category]}</span>}
+              {room.status === 'question' && q.surprise && (
+                <span className={`badge badge-surprise surprise-${q.surprise.kind}`}>이변 · {SURPRISE_TEXT[q.surprise.kind].short}</span>
+              )}
+              {room.status === 'reveal' && q.nextIsSurprise && <span className="badge badge-surprise">다음은 이변 라운드</span>}
               {room.status === 'question' && (
                 <span className={`badge ${paused ? 'badge-paused' : ''}`}>{paused ? `멈춤 · ${leftSec}초` : `${leftSec}초`}</span>
               )}

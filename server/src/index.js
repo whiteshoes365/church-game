@@ -22,6 +22,8 @@ import {
   setAutoWalkTarget,
   tickRoomPhysics,
   serializePositions,
+  positionsForViewer,
+  setSurpriseMode,
   allRooms,
   PHYSICS_TICK_MS,
   setTeamMode,
@@ -428,8 +430,21 @@ setInterval(() => {
     for (const player of room.players.values()) if (player.socket) targets.add(player.socket);
     const open = [...targets].filter((s) => s.readyState === s.OPEN);
     if (open.length === 0) continue;
-    const data = JSON.stringify({ type: 'positions', roomId: room.id, players: serializePositions(room) });
-    for (const s of open) s.send(data);
+    const list = serializePositions(room);
+    const data = JSON.stringify({ type: 'positions', roomId: room.id, players: list });
+    // 구름 안개 이변 중에는 학생 폰에 자기 자리만 보낸다 (진행자·송출 화면은 전체를 받고 화면에서 숨긴다).
+    const staff = new Set([...room.hostSockets, ...room.displaySockets]);
+    const playerOf = new Map();
+    for (const player of room.players.values()) if (player.socket && !staff.has(player.socket)) playerOf.set(player.socket, player.id);
+    for (const s of open) {
+      const viewer = playerOf.get(s);
+      if (viewer === undefined) {
+        s.send(data);
+        continue;
+      }
+      const mine = positionsForViewer(room, viewer, list);
+      s.send(mine === list ? data : JSON.stringify({ type: 'positions', roomId: room.id, players: mine }));
+    }
   }
 }, POSITIONS_BROADCAST_MS);
 
@@ -542,6 +557,7 @@ function handleMessage(socket, msg) {
         questionCount: msg.questionCount,
         pin: msg.pin,
         hostPassword: msg.hostPassword,
+        surprise: msg.surprise,
       });
       if (msg.music) room.music = normalizeMusic(msg.music, room.music);
       attachSocket(socket, room, msg.as === 'remote' ? 'remote' : 'host');
@@ -788,6 +804,14 @@ function handleMessage(socket, msg) {
     case 'setTeamMode': {
       const room = requireHostRoom(socket, msg.roomId);
       setTeamMode(room, { enabled: msg.enabled, count: msg.count, bonus: msg.bonus });
+      broadcastRoom(room);
+      break;
+    }
+
+    // ---- 이변 라운드 켜기/끄기 (호스트·리모컨 전용, 게임 전·끝난 뒤에만) ----
+    case 'setSurpriseMode': {
+      const room = requireHostRoom(socket, msg.roomId);
+      setSurpriseMode(room, msg.enabled);
       broadcastRoom(room);
       break;
     }

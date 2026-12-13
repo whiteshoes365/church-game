@@ -7,7 +7,8 @@ import { Clouds } from './Clouds';
 import { NAME_TAG_DISTANCE_FACTOR, VoxelCharacter, nameTagHeight } from './VoxelCharacter';
 import { FloorMark } from './FloorMarks';
 import { RevealEffects } from './RevealEffects';
-import type { PlayerPosition, PlayerSnapshot, Rect, RoomStatus, Zones } from '../protocol';
+import { SurpriseFloor } from './SurpriseFloor';
+import type { PlayerPosition, PlayerSnapshot, Rect, RoomStatus, SurpriseKind, Zones } from '../protocol';
 
 // Fallback zones, identical to the server defaults, used only until the
 // first roomState carrying the authoritative server-sent zones arrives.
@@ -162,10 +163,13 @@ interface Props {
   correctPlayerIds?: string[];
   positions: Record<string, PlayerPosition>;
   zones?: Zones;
+  surprise?: { kind: SurpriseKind; calm: boolean } | null; // 이변 라운드 (문제 중에만)
 }
 
-export function HostScene3D({ players, status, correctAnswer, correctPlayerIds, positions, zones = DEFAULT_ZONES }: Props) {
+export function HostScene3D({ players, status, correctAnswer, correctPlayerIds, positions, zones = DEFAULT_ZONES, surprise = null }: Props) {
   const revealing = status === 'reveal' && correctAnswer != null;
+  // 구름 안개: 문제 중에는 친구들이 안 보인다 (정답 공개 때 안개가 걷히며 한꺼번에 보인다).
+  const hideCharacters = status === 'question' && surprise?.kind === 'fog';
   const canvasHeight = useThree((state) => state.size.height);
   const lobby = status === 'lobby';
 
@@ -215,6 +219,7 @@ export function HostScene3D({ players, status, correctAnswer, correctPlayerIds, 
       <Terrain />
       <CenterDivider />
       <Clouds />
+      {status === 'question' && surprise && <SurpriseFloor kind={surprise.kind} calm={surprise.calm} />}
 
       {/* 바닥 O/X: 서버 채점 구역(zones) 사각형과 똑같은 자리·크기 */}
       {(['O', 'X'] as const).map((key) => {
@@ -227,7 +232,7 @@ export function HostScene3D({ players, status, correctAnswer, correctPlayerIds, 
         );
       })}
 
-      {players.map((p, index) => {
+      {!hideCharacters && players.map((p, index) => {
         const { x, y, z } = spots[index];
         const pos = positions[p.id];
         const isCorrect = correctPlayerIds ? correctPlayerIds.includes(p.id) : p.side === correctAnswer;

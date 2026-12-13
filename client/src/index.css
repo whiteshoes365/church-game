@@ -4794,3 +4794,149 @@ button.ark-chip {
     font-size: 12px;
   }
 }
+
+/* ---- 이변 라운드 (3문제마다 깜짝 무대: 얼음 바닥 · 구름 안개 · 젤리 바닥) ---- */
+
+.surprise-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  background: #ffd23f;
+  color: #1c2330;
+  border: 3px solid var(--border);
+  pointer-events: none;
+  animation: surprise-pop 0.45s ease-out;
+}
+
+.surprise-banner .surprise-title {
+  font-size: 1.05rem;
+  line-height: 1.25;
+}
+
+.surprise-banner .surprise-text {
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+/* 큰 화면: 무대 위쪽에 띠로 얹는다 (아래쪽 '잠깐 멈춤' 띠와 겹치지 않게). */
+.surprise-stage {
+  position: absolute;
+  inset: 12px 12px auto 12px;
+  z-index: 4;
+  align-items: center;
+  text-align: center;
+}
+
+.surprise-stage .surprise-title {
+  font-size: clamp(1.1rem, 2.6vw, 2.1rem);
+}
+
+.surprise-stage .surprise-text {
+  font-size: clamp(0.9rem, 1.6vw, 1.3rem);
+}
+
+/* 학생 폰: 문제 카드 안, 문제 글 위. */
+.surprise-phone {
+  margin: 6px 0;
+}
+
+.surprise-banner.surprise-ice {
+  background: #bfe9ff;
+}
+
+.surprise-banner.surprise-fog {
+  background: #eef1f6;
+}
+
+.surprise-banner.surprise-jelly {
+  background: #ffc7e3;
+}
+
+/* 마지막 3초: 효과가 끝났다는 걸 차분한 색으로 알린다. */
+.surprise-banner.calm {
+  background: #d9f2c8;
+}
+
+@keyframes surprise-pop {
+  0% {
+    transform: scale(0.85);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .surprise-banner {
+    animation: none;
+  }
+}
+
+.badge-surprise {
+  background: #ffd23f;
+  color: #1c2330;
+}
+
+.badge-surprise.surprise-ice {
+  background: #bfe9ff;
+}
+
+.badge-surprise.surprise-fog {
+  background: #e3e7ee;
+}
+
+.badge-surprise.surprise-jelly {
+  background: #ffc7e3;
+}
+
+/* 정답 공개 때 '다음 문제는 이변 라운드!' 예고 */
+.surprise-teaser {
+  display: inline-block;
+  padding: 4px 10px;
+  background: #ffd23f;
+  color: #1c2330;
+  border: 2px solid var(--border);
+  font-weight: 700;
+}
+
+.surprise-teaser-banner {
+  margin-top: 6px;
+}
+
+/* 학생 폰 지도 바닥색 */
+.player-map.surprise-map-ice {
+  background: repeating-linear-gradient(135deg, #d6f1ff 0 18px, #c3e8fb 18px 36px);
+}
+
+.player-map.surprise-map-jelly {
+  background: repeating-linear-gradient(0deg, #ffd9ec 0 20px, #ffcbe4 20px 40px);
+}
+
+.player-map.surprise-map-fog {
+  background: repeating-linear-gradient(0deg, #d6e3cf 0 20px, #ccdcc4 20px 40px);
+}
+
+/* 3D가 안 되는 기기의 평면 무대 */
+.map-area.surprise-flat-ice {
+  filter: saturate(0.6) hue-rotate(150deg) brightness(1.08);
+}
+
+.map-area.surprise-flat-jelly {
+  filter: hue-rotate(-60deg) saturate(1.2);
+}
+
+.map-area.surprise-flat-fog {
+  filter: brightness(1.12) contrast(0.85);
+}
+
+.surprise-toggle {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

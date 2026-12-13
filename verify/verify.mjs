@@ -675,6 +675,187 @@ function verifyGaitUnit() {
 }
 
 // ---------------------------------------------------------------------------
+// 이변 라운드 (3문제마다 얼음 바닥 · 구름 안개 · 젤리 바닥): 서버 규칙 단위 검사.
+// 핵심: 효과가 정답을 억울하게 바꾸지 않는다 (마지막 3초엔 꺼짐, 최고 속도는 그대로).
+// ---------------------------------------------------------------------------
+function verifySurpriseUnit() {
+  const S = gameState;
+  const TICK = S.PHYSICS_TICK_MS;
+  assert(S.SURPRISE_EVERY === 3 && S.SURPRISE_CALM_MS === 3000, '이변: 3문제마다, 마지막 3초는 평소대로');
+
+  // 1) 계획: 3·6·9번째 문제만, 같은 종류가 연달아 나오지 않음, 끄면 하나도 없음
+  for (let round = 0; round < 30; round++) {
+    const plan = S.planSurprises(10);
+    plan.forEach((k, i) => assert(((i + 1) % 3 === 0) === (k !== null), `이변 계획: ${i + 1}번째 문제 ${k}`));
+    const picked = plan.filter(Boolean);
+    assert(picked.every((k) => S.SURPRISE_KINDS.includes(k)), '이변 종류는 얼음·안개·젤리만');
+    for (let i = 1; i < picked.length; i++) assert(picked[i] !== picked[i - 1], `이변이 연달아 같지 않음: ${picked.join(',')}`);
+  }
+  assert(S.planSurprises(10, false).every((k) => k === null), '이변을 끄면 하나도 없음');
+  assert(S.planSurprises(2).every((k) => k === null), '2문제짜리 게임에는 이변 없음');
+
+  const church = S.findOrCreateChurch(`이변-단위-${Date.now()}`);
+  const makeRoom = (opts = {}) => {
+    const room = S.createRoom({ churchId: church.id, title: '이변', capacity: 'unlimited', questionSeconds: 15, ...opts });
+    return room;
+  };
+
+  // 2) 켜고 끄기: 기본은 켜짐, 게임 중에는 못 바꿈, 스냅샷에 표시
+  const r0 = makeRoom();
+  assert(r0.surprise.enabled === true, '이변 라운드는 기본으로 켜짐');
+  S.setSurpriseMode(r0, false);
+  assert(S.serializeRoom(r0).surprise.enabled === false && S.serializeRoom(r0).surprise.every === 3, '끄면 스냅샷에도 꺼짐');
+  S.startQuiz(r0, 6);
+  assert(r0.surprises.every((k) => k === null), '끈 채로 시작하면 이변 없음');
+  S.advanceQuestion(r0, () => {});
+  let threw = false;
+  try { S.setSurpriseMode(r0, true); } catch (e) { threw = /시작 전/.test(e.message); }
+  assert(threw && r0.surprise.enabled === false, '게임 중에는 이변을 켜고 끌 수 없음');
+  S.endQuiz(r0);
+  clearTimeout(r0.timer);
+  S.setSurpriseMode(r0, true);
+  assert(r0.surprise.enabled === true, '게임이 끝난 뒤에는 다시 켤 수 있음');
+  assert(makeRoom({ surprise: false }).surprise.enabled === false, '방을 만들 때 끌 수도 있음');
+
+  // 3) 스냅샷: 이변 문제에는 surprise, 그 앞 문제의 정답 공개에는 nextIsSurprise
+  const r1 = makeRoom();
+  S.startQuiz(r1, 6);
+  assert(r1.surprises.length === r1.questions.length && r1.surprises[2] && r1.surprises[5] && !r1.surprises[0], '6문제 게임: 3·6번째가 이변');
+  S.advanceQuestion(r1, () => {}); // 1번
+  assert(S.serializeRoom(r1).question.surprise === null, '1번 문제는 평소 무대');
+  S.revealAnswer(r1);
+  assert(!S.serializeRoom(r1).question.nextIsSurprise, '1번 정답 공개: 다음은 평소');
+  S.advanceQuestion(r1, () => {}); // 2번
+  S.revealAnswer(r1);
+  assert(S.serializeRoom(r1).question.nextIsSurprise === true, '2번 정답 공개: 다음은 이변 라운드 예고');
+  S.advanceQuestion(r1, () => {}); // 3번
+  const q3 = S.serializeRoom(r1, { view: 'player' }).question;
+  assert(q3.surprise && q3.surprise.kind === r1.surprises[2] && q3.surprise.calmMs === 3000, '3번 문제 스냅샷에 이변 종류');
+  clearTimeout(r1.timer);
+
+  // 4) 물리: 같은 방, 문제 하나를 원하는 이변으로 바꿔 가며 잰다
+  const room = makeRoom({ questionSeconds: 30 });
+  const id = 'surprise-unit';
+  const other = 'surprise-other';
+  const player = S.joinRoom(room, { deviceId: id, nickname: '이변', avatar: 'circle-blue' });
+  S.joinRoom(room, { deviceId: other, nickname: '친구', avatar: 'circle-blue' });
+  S.startQuiz(room, 3);
+  S.advanceQuestion(room, () => {});
+  clearTimeout(room.timer);
+  const m = player.motion;
+  const deadline = room.deadline;
+  let now;
+  const setKind = (kind) => { room.surprises[room.currentIndex] = kind; };
+  const reset = (x = -7.5, z = 8) => {
+    m.pos.x = x; m.pos.z = z; m.vel.x = 0; m.vel.z = 0; m.autoTarget = null;
+    S.setPlayerInput(room, id, { dir: { x: 0, z: 0 } }, now);
+    // 친구는 멀리 둬서 밀어내기가 섞이지 않게
+    room.players.get(other).motion.pos.x = 7.5; room.players.get(other).motion.pos.z = 2;
+  };
+  const run = (ms) => { for (let t = 0; t < ms; t += TICK) { now += TICK; S.tickRoomPhysics(room, TICK, now); } };
+  const near = (value, expected, label, tol = 0.03) => assert(Math.abs(value - expected) < tol, `${label}: ${value.toFixed(3)} (기대 ${expected.toFixed(3)})`);
+
+  // 평소 무대: 1초에 걷기 속도만큼
+  setKind(null);
+  now = deadline - 20000;
+  reset();
+  S.setPlayerInput(room, id, { dir: { x: 1, z: 0 } }, now);
+  run(1000);
+  const plainWalk = m.pos.x + 7.5;
+  near(plainWalk, WALK_SPEED, '평소 1초 걷기');
+
+  // 얼음: 처음엔 덜 가고(천천히 빨라짐), 최고 속도는 걷기를 넘지 않음, 손을 떼면 조금 미끄러지다 멈춤
+  setKind('ice');
+  now = deadline - 20000;
+  assert(S.activeSurprise(room, now).kind === 'ice' && !S.activeSurprise(room, now).calm, '얼음 켜짐');
+  reset();
+  S.setPlayerInput(room, id, { dir: { x: 1, z: 0 } }, now);
+  run(1000);
+  const iceFirst = m.pos.x + 7.5;
+  assert(iceFirst < plainWalk * 0.8 && iceFirst > 0.3, `얼음 첫 1초는 평소보다 덜 감: ${iceFirst.toFixed(2)}`);
+  let maxSpeed = 0;
+  for (let t = 0; t < 3000; t += TICK) { now += TICK; S.tickRoomPhysics(room, TICK, now); maxSpeed = Math.max(maxSpeed, Math.hypot(m.vel.x, m.vel.z)); }
+  assert(maxSpeed <= WALK_SPEED + 1e-9, `얼음에서도 최고 속도는 걷기 이하: ${maxSpeed.toFixed(3)}`);
+  m.pos.x = -6; // 벽에서 떨어뜨려 미끄러짐을 잰다
+  const releaseX = m.pos.x;
+  const releaseV = m.vel.x;
+  S.setPlayerInput(room, id, { dir: { x: 0, z: 0 } }, now);
+  run(6000);
+  const slide = m.pos.x - releaseX;
+  assert(slide > 0.3 && slide <= releaseV / S.ICE_FRICTION + 0.05, `손을 떼면 조금 미끄러지다 멈춤: ${slide.toFixed(2)}m (속도 ${releaseV.toFixed(2)})`);
+  assert(m.vel.x === 0 && m.vel.z === 0, '얼음 미끄러짐은 결국 멈춤');
+
+  // 얼음 + 마지막 3초: 평소처럼 바로 멈추고 바로 걸음 (억울하게 반대편으로 밀려나지 않음)
+  now = deadline - 3500;
+  reset();
+  S.setPlayerInput(room, id, { dir: { x: 1, z: 0 } }, now);
+  run(400); // 아직 얼음: 속도가 붙음
+  assert(Math.hypot(m.vel.x, m.vel.z) > 0.3, '마지막 3초 전에는 얼음 속도가 붙어 있음');
+  run(200); // 이제 마지막 3초
+  assert(S.activeSurprise(room, now).calm === true, '마지막 3초에는 이변이 잠잠해짐');
+  S.setPlayerInput(room, id, { dir: { x: 0, z: 0 } }, now);
+  const stopX = m.pos.x;
+  run(1000);
+  assert(m.pos.x === stopX && m.vel.x === 0, '마지막 3초에는 손을 떼면 그 자리에 바로 멈춤 (미끄러지지 않음)');
+  S.setPlayerInput(room, id, { dir: { x: 1, z: 0 } }, now);
+  const x0 = m.pos.x;
+  run(1000);
+  near(m.pos.x - x0, WALK_SPEED, '마지막 3초에는 평소처럼 걸음');
+
+  // 얼음 + O/X 버튼(자동 걷기): 지나치지 않고 고른 구역 안에 멈춤
+  now = deadline - 25000;
+  for (const zone of ['O', 'X']) {
+    reset(zone === 'O' ? 7 : -7, 4);
+    S.setAutoWalkTarget(room, id, zone);
+    run(12000);
+    assert(S.zoneAt(m.pos) === zone && Math.hypot(m.vel.x, m.vel.z) < 0.05, `얼음에서 ${zone} 버튼을 눌러도 ${zone} 구역 안에 멈춤 (${m.pos.x.toFixed(2)}, ${m.pos.z.toFixed(2)})`);
+  }
+
+  // 젤리: 점프가 더 높음, 걷기는 그대로, 마지막 3초에는 원래 점프
+  const jumpPeak = (atNow) => {
+    now = atNow;
+    reset(0, 8);
+    m.jumpCooldownUntil = 0;
+    S.requestPlayerJump(room, id);
+    let peak = 0;
+    for (let t = 0; t < 2500; t += TICK) { now += TICK; S.tickRoomPhysics(room, TICK, now); peak = Math.max(peak, m.y); }
+    assert(m.y === 0 && !m.jumping, '점프 뒤 바닥으로 돌아옴');
+    return peak;
+  };
+  setKind(null);
+  const plainPeak = jumpPeak(deadline - 20000);
+  setKind('jelly');
+  const jellyPeak = jumpPeak(deadline - 20000);
+  assert(jellyPeak > plainPeak * 2, `젤리 점프가 훨씬 높음: ${plainPeak.toFixed(2)} → ${jellyPeak.toFixed(2)}`);
+  const calmPeak = jumpPeak(deadline - 2900);
+  near(calmPeak, plainPeak, '젤리도 마지막 3초에는 원래 점프', 0.02);
+  now = deadline - 20000;
+  reset();
+  S.setPlayerInput(room, id, { dir: { x: 1, z: 0 } }, now);
+  run(1000);
+  near(m.pos.x + 7.5, WALK_SPEED, '젤리 바닥에서도 걷는 속도는 그대로');
+
+  // 구름 안개: 학생 폰은 자기 자리만 받음, 진행자·송출(viewer=null)은 모두, 정답 공개 뒤엔 다시 모두
+  setKind('fog');
+  const all = S.serializePositions(room);
+  assert(all.length === 2, '두 명 위치');
+  const mine = S.positionsForViewer(room, id);
+  assert(mine.length === 1 && mine[0].id === id, '안개 속 학생 폰에는 내 자리만 보냄');
+  assert(S.positionsForViewer(room, null).length === 2, '진행자·송출 화면은 모두 받음 (화면에서 가림)');
+  setKind('ice');
+  assert(S.positionsForViewer(room, id).length === 2, '안개가 아니면 친구 자리도 보냄');
+  setKind('fog');
+  // 멈춤: 멈춘 순간의 남은 시간으로 판단
+  S.pauseQuestion(room, deadline - 10000);
+  assert(S.activeSurprise(room, deadline + 999999).calm === false, '멈춘 동안에는 남은 10초 기준 (시계가 흘러도 잠잠해지지 않음)');
+  S.resumeQuestion(room, deadline);
+  clearTimeout(room.timer);
+  S.revealAnswer(room);
+  assert(S.activeSurprise(room) === null && S.positionsForViewer(room, id).length === 2, '정답 공개 때 안개가 걷혀 모두 보임');
+  log('surprise round unit checks ok (plan every 3rd, toggle lobby-only, ice ramp/slide/calm, auto-walk on ice lands in zone, jelly jump, fog own-position only)');
+}
+
+// ---------------------------------------------------------------------------
 // 뛰기·기어가기 규칙 (실제 서버 + 소켓): 넉넉한 여유를 두고 속도 구간만 비교한다.
 // ---------------------------------------------------------------------------
 async function verifyGaitRules() {
@@ -764,6 +945,7 @@ async function main() {
   verifyArkUnit();
   verifyGaitUnit();
   verifyPauseUnit();
+  verifySurpriseUnit();
   await verifyFloorMarks();
   await verifyQuestionTime();
   verifyQuestionReportsUnit();
