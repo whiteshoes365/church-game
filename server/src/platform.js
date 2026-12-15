@@ -12,7 +12,11 @@
 // - church_platform 스키마는 Supabase 화면의 Settings → API → Exposed schemas 에 추가해야 서버가 읽을 수 있다.
 //   (anon/authenticated 권한은 막혀 있으므로 노출해도 브라우저는 못 읽는다.)
 
-const SCHEMA = 'church_platform';
+import { randomInt } from 'node:crypto';
+import { PlatformError, baseUrl, db, platformEnabled } from './platformDb.js';
+import { churchUsageCount, forgetClassLink, unmatchedNamesFor } from './platformRecords.js';
+import { groupExists, needsPreload, preloadGroup } from './records.js';
+
 const MAX_CHURCHES_PER_TEACHER = 3;
 const MAX_STUDENTS_PER_ADD = 100;
 const TOKEN_CACHE_MS = 60_000;
@@ -28,47 +32,10 @@ export const PLATFORM_MESSAGES = new Set([
   'classConsent',
   'studentsAdd',
   'studentUpdate',
+  'classGameCode',
 ]);
 
-export function platformEnabled() {
-  return Boolean(process.env.PLATFORM_SUPABASE_URL && process.env.PLATFORM_SUPABASE_SERVICE_ROLE_KEY);
-}
-
-function baseUrl() {
-  return String(process.env.PLATFORM_SUPABASE_URL || '').replace(/\/$/, '');
-}
-
-function serviceHeaders(extra = {}) {
-  const key = process.env.PLATFORM_SUPABASE_SERVICE_ROLE_KEY;
-  const headers = { apikey: key, 'Content-Type': 'application/json', ...extra };
-  // 예전 JWT 형식 키는 Authorization 도 필요하다. 새 sb_secret_ 키는 apikey 만.
-  if (typeof key === 'string' && key.startsWith('eyJ')) headers.Authorization = `Bearer ${key}`;
-  return headers;
-}
-
-class PlatformError extends Error {}
-
-// PostgREST 요청 (church_platform 스키마). 실패하면 사람이 읽을 수 있는 오류를 던진다.
-async function db({ method = 'GET', path, body, prefer = 'return=representation' }) {
-  const res = await fetch(`${baseUrl()}/rest/v1/${path}`, {
-    method,
-    headers: serviceHeaders({ 'Accept-Profile': SCHEMA, 'Content-Profile': SCHEMA, Prefer: prefer }),
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(15_000),
-  });
-  const text = await res.text();
-  if (!res.ok) {
-    let code = '';
-    try {
-      code = JSON.parse(text).code || '';
-    } catch {}
-    if (code === '23505') throw new PlatformError('같은 이름이 이미 있어요.');
-    if (code === '23514') throw new PlatformError('이름 길이나 값이 맞지 않아요.');
-    console.error(`[platform] ${method} ${path.split('?')[0]} 실패 (HTTP ${res.status}${code ? `, ${code}` : ''})`);
-    throw new PlatformError('명부 저장소에 문제가 있어요. 잠시 뒤 다시 시도해 주세요.');
-  }
-  return text ? JSON.parse(text) : null;
-}
+export { platformEnabled };
 
 const q = encodeURIComponent;
 
@@ -125,22 +92,31 @@ async function churchesOf(userId) {
   const rows = await db({
     path: `church_staff?select=role,churches(id,name,plan,free_uses_limit)&user_id=eq.${q(userId)}&order=created_at.asc`,
   });
-  return (rows || [])
-    .filter((r) => r.churches)
-    .map((r) => ({
-      id: r.churches.id,
-      name: r.churches.name,
-      plan: r.churches.plan,
-      freeUsesLimit: r.churches.free_uses_limit,
-      role: r.role,
-    }));
+  const list = (rows || []).filter((r) => r.churches);
+  const used = await Promise.all(list.map((r) => churchUsageCount(r.churches.id)));
+  return list.map((r, i) => ({
+    id: r.churches.id,
+    name: r.churches.name,
+    plan: r.churches.plan,
+    freeUsesLimit: r.churches.free_uses_limit,
+    usedCount: used[i],
+    role: r.role,
+  }));
+}
+
+// 게임에서 쓸 반 코드: 헷갈리는 글자(0·o·1·l·i)를 뺀 소문자·숫자 6자.
+const CODE_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
+function randomGameCode() {
+  let out = '';
+  for (let i = 0; i < 6; i += 1) out += CODE_CHARS[randomInt(CODE_CHARS.length)];
+  return out;
 }
 
 async function roster(churchId) {
   const [departments, classes, students] = await Promise.all([
     db({ path: `departments?select=id,name&church_id=eq.${q(churchId)}&order=created_at.asc` }),
     db({
-      path: `classes?select=id,department_id,name,consent_confirmed_at&church_id=eq.${q(churchId)}&order=created_at.asc`,
+      path: `classes?select=id,department_id,name,consent_confirmed_at,game_code&church_id=eq.${q(churchId)}&order=created_at.asc`,
     }),
     db({
       path: `students?select=id,class_id,display_name,grade,active&church_id=eq.${q(churchId)}&order=created_at.asc`,
@@ -154,6 +130,9 @@ async function roster(churchId) {
       departmentId: c.department_id,
       name: c.name,
       consentConfirmed: Boolean(c.consent_confirmed_at),
+      gameCode: c.game_code || null,
+      // 이 반 코드로 게임을 했지만 명부에 없는 닉네임 (명부에 넣으면 그 학생 기록도 옮겨진다)
+      unmatchedNames: c.game_code ? unmatchedNamesFor(c.id) : [],
     })),
     students: (students || []).map((s) => ({
       id: s.id,
@@ -277,6 +256,7 @@ export async function handlePlatformMessage(socket, msg, send) {
         body: names.map((display_name) => ({ church_id: msg.churchId, class_id: msg.classId, display_name })),
         prefer: 'return=minimal,resolution=ignore-duplicates',
       });
+      forgetClassLink(msg.classId);
       await sendRoster(socket, send, msg.churchId);
       return;
     }
@@ -298,6 +278,39 @@ export async function handlePlatformMessage(socket, msg, send) {
         body: patch,
       });
       if (!rows?.length) throw new PlatformError('학생을 찾지 못했어요.');
+      forgetClassLink(rows[0].class_id);
+      await sendRoster(socket, send, msg.churchId);
+      return;
+    }
+    case 'classGameCode': {
+      // 이 반의 게임 반 코드를 만들어 준다 (이미 있으면 그대로). 게임에서 이 코드로 반을 만들면
+      // 그 반의 출석·달란트·게임 기록이 이 반 명부 쪽 표에도 저장된다.
+      await requireStaff(socket, msg.churchId);
+      requireId(msg.classId, '반');
+      const [cls] =
+        (await db({ path: `classes?select=id,game_code&id=eq.${q(msg.classId)}&church_id=eq.${q(msg.churchId)}` })) || [];
+      if (!cls) throw new PlatformError('반을 찾지 못했어요.');
+      if (!cls.game_code) {
+        let saved = false;
+        for (let attempt = 0; attempt < 8 && !saved; attempt += 1) {
+          const code = randomGameCode();
+          // 게임 쪽에 이미 같은 코드의 반이 있으면(다른 사람이 먼저 만든 반) 쓰지 않는다.
+          if (needsPreload(code)) await preloadGroup(code);
+          if (groupExists(code)) continue;
+          try {
+            const rows = await db({
+              method: 'PATCH',
+              path: `classes?id=eq.${q(msg.classId)}&church_id=eq.${q(msg.churchId)}&game_code=is.null`,
+              body: { game_code: code },
+            });
+            saved = true;
+            if (!rows?.length) break; // 그새 다른 선생님이 만들었음: 그 코드를 그대로 보여 준다
+          } catch (err) {
+            if (err.pgCode !== '23505') throw err; // 코드가 겹치면 새로 뽑는다
+          }
+        }
+        if (!saved) throw new PlatformError('반 코드를 만들지 못했어요. 다시 눌러 주세요.');
+      }
       await sendRoster(socket, send, msg.churchId);
       return;
     }

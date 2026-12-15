@@ -74,8 +74,13 @@ import {
   needsPreload,
   preloadGroup,
   flushPendingSaves,
+  setSaveListener,
 } from './records.js';
 import { PLATFORM_MESSAGES, handlePlatformMessage } from './platform.js';
+import { flushPlatformRecords, onGroupSaved, preloadPlatformLink, startBlockMessage } from './platformRecords.js';
+
+// 반 기록이 저장될 때 공개용 DB 에도 옮겨 적는다 (PLATFORM_* 설정이 있을 때만 실제로 동작).
+setSaveListener(onGroupSaved);
 
 const PORT = Number(process.env.PORT) || 8787;
 // 난이도별 { total, bible, season, … } — 방 만들기 화면(호스트·송출 PC)이 실제 은행 개수를 보여 준다.
@@ -530,7 +535,14 @@ wss.on('connection', (socket, req) => {
         };
     // 이 메시지가 아직 메모리에 없는 반 기록을 쓰면, 먼저 비동기로 불러온 뒤 처리한다.
     // 같은 접속의 메시지 순서를 지키려고, 앞에 기다리는 메시지가 있으면 그 뒤에 줄을 선다.
-    const codes = isPlatform ? [] : groupCodesOf(msg).filter(needsPreload);
+    const allCodes = isPlatform ? [] : groupCodesOf(msg);
+    // 공개용 반 연결 정보(시범 횟수 등)도 미리 불러 둔다. 기다리지 않음.
+    for (const c of allCodes) {
+      try {
+        preloadPlatformLink(normalizeCode(c));
+      } catch {}
+    }
+    const codes = allCodes.filter(needsPreload);
     if (codes.length === 0 && !socket.waiting && !isPlatform) {
       run();
       return;
@@ -797,6 +809,9 @@ function handleMessage(socket, msg) {
 
     case 'startQuiz': {
       const room = requireHostRoom(socket, msg.roomId);
+      // 공개용: 시범 무료 횟수를 다 쓴 교회(또는 멈춘 교회)의 반이면 시작하지 않는다.
+      const blocked = startBlockMessage(room.groupCode);
+      if (blocked) throw new Error(blocked);
       startQuiz(room, msg.questionCount);
       advanceQuestion(room, onQuestionTimeout);
       finalizeGame(room);
@@ -1114,6 +1129,8 @@ async function shutdown(signal) {
   try {
     const left = await flushPendingSaves({ timeoutMs: 15000 });
     if (left.length) console.error(`저장하지 못한 반: ${left.join(', ')}`);
+    const platformLeft = await flushPlatformRecords({ timeoutMs: 10000 });
+    if (platformLeft) console.error(`공개용 DB 에 옮기지 못한 반: ${platformLeft}개`);
   } catch (err) {
     console.error('저장 마무리 중 오류:', err?.message || err);
   }

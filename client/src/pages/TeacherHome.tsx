@@ -10,11 +10,11 @@ import { createClient, type Session, type SupabaseClient } from '@supabase/supab
 import { gameSocket } from '../ws';
 import { LegalFooter } from '../components/LegalFooter';
 
-type Church = { id: string; name: string; plan: 'trial' | 'paid' | 'paused'; freeUsesLimit: number; role: 'owner' | 'teacher' };
+type Church = { id: string; name: string; plan: 'trial' | 'paid' | 'paused'; freeUsesLimit: number; usedCount?: number; role: 'owner' | 'teacher' };
 type Roster = {
   churchId: string;
   departments: { id: string; name: string }[];
-  classes: { id: string; departmentId: string; name: string; consentConfirmed: boolean }[];
+  classes: { id: string; departmentId: string; name: string; consentConfirmed: boolean; gameCode: string | null; unmatchedNames: string[] }[];
   students: { id: string; classId: string; displayName: string; grade: string | null; active: boolean }[];
 };
 
@@ -219,6 +219,7 @@ function ChurchList({ churches, busy, onOpen, onCreate }: { churches: Church[]; 
           {churches.map((c) => (
             <button key={c.id} className="btn" onClick={() => onOpen(c.id)}>
               {c.name} <span className="badge">{PLAN_LABEL[c.plan]}</span>
+              {c.plan === 'trial' && <span className="badge">시범 {c.usedCount ?? 0}/{c.freeUsesLimit}회</span>}
             </button>
           ))}
         </div>
@@ -236,7 +237,7 @@ function ChurchList({ churches, busy, onOpen, onCreate }: { churches: Church[]; 
         >
           교회 만들기
         </button>
-        <p className="fine-print">새 교회는 무료 시범으로 시작해요.</p>
+        <p className="fine-print">새 교회는 무료 시범으로 시작해요. 끝까지 마친 게임 한 판을 1회로 세요.</p>
       </div>
     </div>
   );
@@ -367,6 +368,25 @@ function ClassBlock({
             </div>
           ) : (
             <>
+              <div className="stack">
+                {cls.gameCode ? (
+                  <p>
+                    게임 반 코드: <strong>{cls.gameCode}</strong>
+                  </p>
+                ) : (
+                  <button className="btn btn-sm" disabled={busy} onClick={() => act('classGameCode', { classId: cls.id })}>
+                    게임 반 코드 받기
+                  </button>
+                )}
+                <p className="fine-print">
+                  게임에서 방을 만들 때 이 반 코드로 반을 연결하면, 출석·달란트·게임 기록이 이 명부에도 저장돼요. 게임 닉네임이 명부 이름과 같아야 해요.
+                </p>
+                {cls.unmatchedNames.length > 0 && (
+                  <p className="fine-print">
+                    명부에 없는 이름 (넣으면 기록이 이어져요): {cls.unmatchedNames.join(', ')}
+                  </p>
+                )}
+              </div>
               {students.map((s) => (
                 <div key={s.id} className="row">
                   <span style={{ opacity: s.active ? 1 : 0.5 }}>

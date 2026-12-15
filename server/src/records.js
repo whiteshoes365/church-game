@@ -205,9 +205,22 @@ function loadGroupFile(code) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
+// 반 기록이 저장될 때마다 알려 줄 곳 (공개용 DB 에 옮겨 적기: platformRecords.js). 없으면 아무것도 안 함.
+let saveListener = null;
+export function setSaveListener(fn) {
+  saveListener = typeof fn === 'function' ? fn : null;
+}
+
 function saveGroup(group) {
   cache.set(group.code, group);
   missing.delete(group.code);
+  if (saveListener) {
+    try {
+      saveListener(group);
+    } catch (err) {
+      console.error('[records] 저장 알림 실패:', err.message);
+    }
+  }
   if (supabaseRecords.supabaseEnabled()) {
     scheduleSave(group);
     return;
