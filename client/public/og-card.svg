@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#bae1f5" />
+      <stop offset="100%" stop-color="#e8f4fb" />
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#9ecae3" stroke-opacity="0.35" stroke-width="2" />
+    </pattern>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1200" height="630" fill="url(#sky)" />
+  <rect width="1200" height="630" fill="url(#grid)" />
+
+  <!-- Outer stone-block card frame -->
+  <rect x="40" y="36" width="1120" height="558" fill="#efece2" stroke="#0d1117" stroke-width="8" />
+  <rect x="48" y="44" width="1104" height="542" fill="none" stroke="#ffffff" stroke-opacity="0.7" stroke-width="4" />
+
+  <!-- Sanctuary stained-glass top bar accent -->
+  <rect x="48" y="44" width="1104" height="14" fill="#3182f6" />
+  <rect x="380" y="44" width="220" height="14" fill="#45b35c" />
+  <rect x="600" y="44" width="220" height="14" fill="#f5c518" />
+  <rect x="820" y="44" width="332" height="14" fill="#e2483d" />
+
+  <!-- Left Content Column -->
+  <!-- Brand Pill -->
+  <rect x="84" y="92" width="286" height="46" fill="#0d1117" />
+  <rect x="88" y="96" width="278" height="38" fill="#f5c518" />
+  <text x="227" y="123" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" font-size="22" font-weight="800" fill="#0d1117" text-anchor="middle">
+    무료 · 설치·가입 없음
+  </text>
+
+  <!-- Main Headline -->
+  <text x="84" y="218" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" font-size="56" font-weight="900" fill="#0d1117">
+    교회학교 3D
+  </text>
+  <text x="84" y="290" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" font-size="60" font-weight="900" fill="#1b64da">
+    OX 퀴즈 무대
+  </text>
+
+  <!-- Subtitle -->
+  <text x="84" y="352" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" font-size="27" font-weight="700" fill="#384354">
+    설치·가입 없는 교회학교 3D OX 퀴즈
+  </text>
+  <text x="84" y="392" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" font-size="22" font-weight="600" fill="#5a6472">
+    QR 찍고 10초 입장 · 우리 교회 설교 퀴즈팩 공유
+  </text>
+
+  <!-- Feature Badges -->
+  <g transform="translate(84, 434)">
+    <rect x="0" y="0" width="164" height="48" fill="#ffffff" stroke="#0d1117" stroke-width="4" />
+    <text x="82" y="31" font-family="Pretendard, 'Malgun Gothic', sans-serif" font-size="20" font-weight="800" fill="#0d1117" text-anchor="middle">QR 10초 입장</text>
+
+    <rect x="178" y="0" width="176" height="48" fill="#ffffff" stroke="#0d1117" stroke-width="4" />
+    <text x="266" y="31" font-family="Pretendard, 'Malgun Gothic', sans-serif" font-size="20" font-weight="800" fill="#0d1117" text-anchor="middle">우리 교회 퀴즈팩</text>
+
+    <rect x="368" y="0" width="166" height="48" fill="#ffffff" stroke="#0d1117" stroke-width="4" />
+    <text x="451" y="31" font-family="Pretendard, 'Malgun Gothic', sans-serif" font-size="20" font-weight="800" fill="#0d1117" text-anchor="middle">출석·방주 도감</text>
+  </g>
+
+  <!-- Bottom note -->
+  <text x="84" y="544" font-family="Pretendard, 'Malgun Gothic', sans-serif" font-size="19" font-weight="700" fill="#5a6472">
+    초등부 · 중등부 · 고등부 · 청년부 · 여름성경학교·수련회
+  </text>
+
+  <!-- Right Column: 3D Isometric Voxel O/X Stage Illustration -->
+  <g transform="translate(650, 96)">
+    <!-- Stage container card -->
+    <rect x="0" y="0" width="468" height="456" fill="#d8ecf8" stroke="#0d1117" stroke-width="6" />
+
+    <!-- Sanctuary stained-glass arch silhouettes in back -->
+    <rect x="36" y="26" width="60" height="84" rx="30" fill="#f5c518" fill-opacity="0.45" stroke="#0d1117" stroke-width="4" />
+    <rect x="204" y="18" width="60" height="92" rx="30" fill="#3182f6" fill-opacity="0.35" stroke="#0d1117" stroke-width="4" />
+    <rect x="372" y="26" width="60" height="84" rx="30" fill="#e2483d" fill-opacity="0.35" stroke="#0d1117" stroke-width="4" />
+    <!-- Little cross on center arch -->
+    <rect x="230" y="36" width="8" height="36" fill="#0d1117" />
+    <rect x="220" y="46" width="28" height="8" fill="#0d1117" />
+
+    <!-- 3D Floor Platform Base (depth) -->
+    <polygon points="34,264 234,370 434,264 434,302 234,408 34,302" fill="#8a5a35" stroke="#0d1117" stroke-width="5" stroke-linejoin="miter" />
+    <!-- Top Diamond Floor -->
+    <polygon points="234,158 434,264 234,370 34,264" fill="#e8e2d0" stroke="#0d1117" stroke-width="5" />
+
+    <!-- Green O Zone (Left diamond half) -->
+    <polygon points="228,170 228,358 50,264" fill="#45b35c" stroke="#0d1117" stroke-width="4" />
+    <!-- Red X Zone (Right diamond half) -->
+    <polygon points="240,170 418,264 240,358" fill="#e2483d" stroke="#0d1117" stroke-width="4" />
+
+    <!-- Floor O mark -->
+    <ellipse cx="154" cy="264" rx="34" ry="20" fill="none" stroke="#ffffff" stroke-width="10" />
+    <!-- Floor X mark -->
+    <line x1="292" y1="246" x2="340" y2="282" stroke="#ffffff" stroke-width="10" stroke-linecap="square" />
+    <line x1="340" y1="246" x2="292" y2="282" stroke="#ffffff" stroke-width="10" stroke-linecap="square" />
+
+    <!-- Voxel Character 1 (running to O) -->
+    <g transform="translate(122, 188)">
+      <!-- Speech bubble -->
+      <rect x="-14" y="-36" width="76" height="28" fill="#ffffff" stroke="#0d1117" stroke-width="3" />
+      <text x="24" y="-17" font-family="Pretendard, sans-serif" font-size="14" font-weight="800" fill="#0d1117" text-anchor="middle">🙌 아멘!</text>
+      <!-- Shadow -->
+      <ellipse cx="22" cy="70" rx="18" ry="8" fill="#0d1117" fill-opacity="0.25" />
+      <!-- Legs -->
+      <rect x="10" y="52" width="10" height="16" fill="#2c3e50" stroke="#0d1117" stroke-width="3" />
+      <rect x="24" y="52" width="10" height="16" fill="#2c3e50" stroke="#0d1117" stroke-width="3" />
+      <!-- Body -->
+      <rect x="8" y="28" width="28" height="26" fill="#3182f6" stroke="#0d1117" stroke-width="3" />
+      <!-- Head -->
+      <rect x="6" y="0" width="32" height="30" fill="#ffd9b3" stroke="#0d1117" stroke-width="3" />
+      <!-- Hair -->
+      <rect x="6" y="0" width="32" height="10" fill="#3b2618" stroke="#0d1117" stroke-width="3" />
+      <!-- Eyes -->
+      <rect x="14" y="15" width="4" height="5" fill="#0d1117" />
+      <rect x="26" y="15" width="4" height="5" fill="#0d1117" />
+    </g>
+
+    <!-- Voxel Character 2 (celebrating on O with golden crown) -->
+    <g transform="translate(182, 232)">
+      <ellipse cx="22" cy="70" rx="18" ry="8" fill="#0d1117" fill-opacity="0.25" />
+      <rect x="10" y="52" width="10" height="16" fill="#4a3728" stroke="#0d1117" stroke-width="3" />
+      <rect x="24" y="52" width="10" height="16" fill="#4a3728" stroke="#0d1117" stroke-width="3" />
+      <rect x="8" y="28" width="28" height="26" fill="#f5c518" stroke="#0d1117" stroke-width="3" />
+      <rect x="6" y="0" width="32" height="30" fill="#ffe0c2" stroke="#0d1117" stroke-width="3" />
+      <rect x="6" y="0" width="32" height="9" fill="#5c3a20" stroke="#0d1117" stroke-width="3" />
+      <!-- Crown -->
+      <polygon points="10,-2 14,-14 22,-6 30,-14 34,-2" fill="#f5c518" stroke="#0d1117" stroke-width="3" />
+      <rect x="14" y="15" width="4" height="5" fill="#0d1117" />
+      <rect x="26" y="15" width="4" height="5" fill="#0d1117" />
+    </g>
+
+    <!-- Voxel Character 3 (on X side) -->
+    <g transform="translate(306, 200)">
+      <rect x="-12" y="-36" width="84" height="28" fill="#ffffff" stroke="#0d1117" stroke-width="3" />
+      <text x="30" y="-17" font-family="Pretendard, sans-serif" font-size="14" font-weight="800" fill="#e2483d" text-anchor="middle">🔥 3연속!</text>
+      <ellipse cx="22" cy="70" rx="18" ry="8" fill="#0d1117" fill-opacity="0.25" />
+      <rect x="10" y="52" width="10" height="16" fill="#1e293b" stroke="#0d1117" stroke-width="3" />
+      <rect x="24" y="52" width="10" height="16" fill="#1e293b" stroke="#0d1117" stroke-width="3" />
+      <rect x="8" y="28" width="28" height="26" fill="#8b5fbf" stroke="#0d1117" stroke-width="3" />
+      <rect x="6" y="0" width="32" height="30" fill="#ffd9b3" stroke="#0d1117" stroke-width="3" />
+      <rect x="6" y="0" width="32" height="10" fill="#1c2330" stroke="#0d1117" stroke-width="3" />
+      <rect x="14" y="15" width="4" height="5" fill="#0d1117" />
+      <rect x="26" y="15" width="4" height="5" fill="#0d1117" />
+    </g>
+
+    <!-- Floating Big O / X Badges at bottom corners of stage card -->
+    <g transform="translate(22, 376)">
+      <rect x="0" y="0" width="60" height="60" fill="#45b35c" stroke="#0d1117" stroke-width="5" />
+      <text x="30" y="45" font-family="Pretendard, sans-serif" font-size="38" font-weight="900" fill="#ffffff" text-anchor="middle">O</text>
+    </g>
+    <g transform="translate(386, 376)">
+      <rect x="0" y="0" width="60" height="60" fill="#e2483d" stroke="#0d1117" stroke-width="5" />
+      <text x="30" y="45" font-family="Pretendard, sans-serif" font-size="38" font-weight="900" fill="#ffffff" text-anchor="middle">X</text>
+    </g>
+    <!-- Live bar pill -->
+    <rect x="104" y="388" width="260" height="38" fill="#0d1117" />
+    <text x="234" y="413" font-family="Pretendard, sans-serif" font-size="18" font-weight="800" fill="#f5c518" text-anchor="middle">🔥 마지막 문제 2배 역전!</text>
+  </g>
+</svg>

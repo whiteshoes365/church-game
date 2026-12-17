@@ -9,8 +9,8 @@
 
 export type TrackId = 'upbeat' | 'calm' | 'countdown' | 'chiptune' | 'march' | 'musicbox';
 
-/** 정답 공개 효과음 종류 (직접 합성). */
-export type SfxKind = 'cheer' | 'aww';
+/** 무대 효과음 종류 (직접 합성). */
+export type SfxKind = 'cheer' | 'aww' | 'tick' | 'gong' | 'streak' | 'fanfare';
 
 export interface MusicPrefs {
   track: TrackId;
@@ -606,8 +606,16 @@ class MusicPlayer {
     return this.active && this.prefs.enabled && this.prefs.volume > 0 && !!this.ctx && !!this.master && this.ctx.state === 'running';
   }
 
-  /** cheer = 짧은 환호(올라가는 팡파르 + 반짝이), aww = 짧은 아쉬움(내려가는 소리). */
-  playSfx(kind: SfxKind, delayS = 0): boolean {
+  /**
+   * 직접 합성 효과음:
+   * - cheer: 짧은 환호 (올라가는 팡파르 + 반짝이)
+   * - aww: 짧은 아쉬움 (내려가는 소리)
+   * - tick: 카운트다운 똑딱 (urgent=true 이면 조금 더 높고 팽팽한 음)
+   * - gong: 시간 종료 / 정답 공개 맑은 종소리
+   * - streak: 3연속 이상 정답 달성 시 경쾌한 상승 아르페지오
+   * - fanfare: 최종 시상대 우승 팡파르 화음
+   */
+  playSfx(kind: SfxKind, delayS = 0, urgent = false): boolean {
     if (!this.canPlaySfx()) return false;
     const ctx = this.ctx!;
     const at = ctx.currentTime + 0.03 + Math.max(0, delayS);
@@ -627,11 +635,68 @@ class MusicPlayer {
       this.sfxTone('sine', 2093, 2093, at + 0.4, 0.12, 0.1);
       this.sfxTone('sine', 2637, 2637, at + 0.5, 0.18, 0.09);
       this.noiseHit(at + 0.27, 0.12, 5000, 0.22);
-    } else {
+    } else if (kind === 'aww') {
       // "으응…" 하고 미끄러져 내려가는 두 음
       this.sfxTone('triangle', 392, 349.23, at, 0.2, 0.26, 1400);
       this.sfxTone('triangle', 311.13, 233.08, at + 0.22, 0.42, 0.26, 1200);
       this.sfxTone('sine', 155.56, 116.54, at + 0.22, 0.42, 0.16);
+    } else if (kind === 'tick') {
+      // 5-4-3-2-1 카운트다운: 우드블록 + 신스 클릭 (긴박할수록 높은 음)
+      const base = urgent ? 1318.5 : 987.77; // E6 / B5
+      this.sfxTone('triangle', base, base * 0.94, at, 0.055, urgent ? 0.34 : 0.26, 3600);
+      this.sfxTone('sine', base * 1.5, base * 1.5, at, 0.04, urgent ? 0.14 : 0.09);
+      this.noiseHit(at, urgent ? 0.11 : 0.07, 4200, 0.02);
+    } else if (kind === 'gong') {
+      // 맑은 시간 종료 차임/종소리 (배음 조합 + 부드러운 울림)
+      this.sfxTone('sine', 523.25, 523.25, at, 0.72, 0.24);
+      this.sfxTone('triangle', 1046.5, 1046.5, at, 0.5, 0.14, 3400);
+      this.sfxTone('sine', 1567.98, 1567.98, at, 0.38, 0.09);
+      this.sfxTone('sine', 526.2, 524.0, at, 0.65, 0.1);
+      this.noiseHit(at, 0.06, 6000, 0.03);
+    } else if (kind === 'streak') {
+      // 3연속 이상 정답 달성: 반짝이는 상승 메이저9 아르페지오
+      const notes: [number, number, number][] = [
+        [523.25, 0.0, 0.08], // C5
+        [659.25, 0.055, 0.08], // E5
+        [783.99, 0.11, 0.08], // G5
+        [987.77, 0.165, 0.09], // B5
+        [1174.66, 0.22, 0.1], // D6
+        [1567.98, 0.28, 0.28], // G6
+      ];
+      for (const [freq, offset, dur] of notes) {
+        this.sfxTone('triangle', freq, freq, at + offset, dur, 0.2, 4200);
+        this.sfxTone('sine', freq * 2, freq * 2, at + offset, dur * 0.9, 0.08);
+      }
+    } else if (kind === 'fanfare') {
+      // 시상대 최종 승리 팡파르: 빠른 트라이어드 + 풍성한 Cmaj9 승리 화음
+      const pickup: [number, number, number][] = [
+        [523.25, 0.0, 0.11], // C5
+        [659.25, 0.11, 0.11], // E5
+        [783.99, 0.22, 0.11], // G5
+        [1046.5, 0.34, 0.14], // C6
+        [783.99, 0.48, 0.1], // G5
+      ];
+      for (const [freq, offset, dur] of pickup) {
+        this.sfxTone('sawtooth', freq, freq, at + offset, dur, 0.15, 2400);
+        this.sfxTone('triangle', freq * 2, freq * 2, at + offset, dur, 0.09);
+      }
+      // 웅장한 마무리 화음 (C5 + E5 + G5 + C6 + E6)
+      const chordAt = at + 0.59;
+      const chord: [number, number][] = [
+        [261.63, 0.16],
+        [523.25, 0.18],
+        [659.25, 0.15],
+        [783.99, 0.15],
+        [1046.5, 0.16],
+        [1318.51, 0.1],
+      ];
+      for (const [freq, level] of chord) {
+        this.sfxTone('sawtooth', freq, freq, chordAt, 0.72, level * 0.65, 2500);
+        this.sfxTone('triangle', freq, freq, chordAt, 0.78, level * 0.65);
+      }
+      this.sfxTone('sine', 2093, 2093, chordAt + 0.12, 0.25, 0.09);
+      this.sfxTone('sine', 2637, 2637, chordAt + 0.24, 0.32, 0.08);
+      this.noiseHit(chordAt, 0.13, 5200, 0.26);
     }
     this.sfxCount += 1;
     return true;

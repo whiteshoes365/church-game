@@ -1,8 +1,32 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { DEFAULT_QUESTION_COUNT, normalizeLevel, availableQuestionCount, selectQuizQuestions } from './questions.js';
+import {
+  DEFAULT_QUESTION_COUNT,
+  CATEGORIES,
+  normalizeLevel,
+  normalizeFocus,
+  availableQuestionCount,
+  selectQuizQuestions,
+} from './questions.js';
 import { hiddenQuestionIds } from './questionReports.js';
 
 export const QUESTION_DURATION_MS = 30000; // 예전 15초 -> 30초 (읽고, 움직이고, 점프·뛰기·기어가기를 쓸 시간)
+export const ALLOWED_EMOTES = new Set(['amen', 'fighting', 'haha', 'whoa', 'party']);
+export const EMOTE_COOLDOWN_MS = 2000;
+export const QUESTION_SOURCES = ['bank', 'custom', 'mix'];
+const MAX_CUSTOM_QUESTIONS = 50;
+const CUSTOM_TEXT_MIN = 2;
+const CUSTOM_TEXT_MAX = 160;
+const CUSTOM_EXPLANATION_MAX = 200;
+const WELCOME_MESSAGE_MAX = 100;
+
+const PRACTICE_BOT_PROFILES = [
+  { nickname: '봇-다윗', avatar: 's0b0h2' },
+  { nickname: '봇-에스더', avatar: 's1b6h4' },
+  { nickname: '봇-노아', avatar: 's2b1h1' },
+  { nickname: '봇-마리아', avatar: 's0b4h4' },
+  { nickname: '봇-요셉', avatar: 's1b3h5' },
+  { nickname: '봇-룻', avatar: 's3b5h1' },
+];
 
 // Map bounds and O/X zone rectangles, shared verbatim with the client so the
 // 3D scene and the authoritative server simulation agree on coordinates.
@@ -157,11 +181,22 @@ export function zoneAt(pos) {
   return null;
 }
 
+export function touchRoom(room, now = Date.now()) {
+  if (room) room.lastActivityAt = now;
+}
+
+export function markLobbyActive(room, now = Date.now(), durationMs = 1500) {
+  if (room && room.status === 'lobby') {
+    room.lobbyActiveUntil = Math.max(room.lobbyActiveUntil || 0, now + durationMs);
+  }
+}
+
 // 반환값: 예전 방식(move 의 run/crawl 값이 false→true 로 바뀜)으로 기술을 요청했다면
 // 그 결과({ ok, ... }), 아니면 null.
 export function setPlayerInput(room, deviceId, { dir, run, crawl, sens } = {}, now = Date.now()) {
   const player = room.players.get(deviceId);
   if (!player) return null;
+  touchRoom(room, now);
   const m = player.motion;
   // 방향은 축마다 -1..1 로 자르고, 물리 계산에서 크기를 1 이하로 다시 자른다.
   // (클라이언트가 큰 숫자를 보내도 그 걸음걸이의 최고 속도를 넘을 수 없다.)
@@ -173,7 +208,10 @@ export function setPlayerInput(room, deviceId, { dir, run, crawl, sens } = {}, n
   const s = Number(sens);
   m.sens = Number.isFinite(s) && s > 0 ? clamp(s, SENS_MIN, SENS_MAX) : 1;
   // Manual joystick/d-pad input always cancels an in-progress O/X auto-walk.
-  if (Math.hypot(x, z) > 0.05) m.autoTarget = null;
+  if (Math.hypot(x, z) > 0.05) {
+    m.autoTarget = null;
+    markLobbyActive(room, now);
+  }
   // run/crawl 값은 "계속 뛰게 해 달라"가 아니라 "기술을 써 달라"는 요청으로만 본다.
   // 계속 true 를 보내도 한 번만 요청되고, 시간·쿨타임은 requestGait 가 지킨다.
   let requested = null;
@@ -197,6 +235,7 @@ function expireGait(m, now) {
 export function requestGait(room, deviceId, mode, now = Date.now()) {
   const player = room.players.get(deviceId);
   if (!player) return null;
+  touchRoom(room, now);
   const m = player.motion;
   expireGait(m, now);
   let ok = false;
@@ -245,9 +284,11 @@ export function gaitStatus(room, deviceId, now = Date.now()) {
   };
 }
 
-export function requestPlayerJump(room, deviceId) {
+export function requestPlayerJump(room, deviceId, now = Date.now()) {
   const player = room.players.get(deviceId);
   if (!player) return;
+  touchRoom(room, now);
+  markLobbyActive(room, now);
   player.motion.jumpRequested = true;
 }
 
@@ -321,12 +362,15 @@ export function setAutoWalkTarget(room, deviceId, zone) {
   const slot = pickZoneSlot(room, deviceId, zone);
   if (!slot) return;
   player.motion.autoTarget = { x: slot.x, z: slot.z };
+  markLobbyActive(room);
 }
 
 export function tickRoomPhysics(room, dtMs, now = Date.now()) {
   const dt = dtMs / 1000;
   const players = [...room.players.values()];
+  if (players.length === 0) return;
 
+  let anyActive = false;
   for (const player of players) {
     const m = player.motion;
     // 이번 틱은 (now - dt, now] 구간을 움직인다: 그 구간이 시작될 때 켜져 있던 기술로 계산한다.
@@ -385,7 +429,12 @@ export function tickRoomPhysics(room, dtMs, now = Date.now()) {
       }
     }
 
+    if (moving || m.jumping) anyActive = true;
     m.state = m.jumping ? 'jump' : gait === 'crawl' ? 'crawl' : moving ? (gait === 'run' ? 'run' : 'walk') : 'idle';
+  }
+
+  if (anyActive && room.status === 'lobby') {
+    markLobbyActive(room, now, 600);
   }
 
   // Simple pairwise separation so avatars don't overlap heavily. O(n^2) is
@@ -431,6 +480,29 @@ export function serializePositions(room) {
 
 export function allRooms() {
   return [...rooms.values()];
+}
+
+// 4시간 이상 활동이 없고 연결된 접속도 없는 방을 주기적으로 정리한다.
+export function cleanupInactiveRooms(maxIdleMs = 4 * 60 * 60 * 1000, now = Date.now()) {
+  let removed = 0;
+  for (const room of [...rooms.values()]) {
+    const last = room.lastActivityAt || room.createdAt || now;
+    if (now - last <= maxIdleMs) continue;
+    if (room.hostSockets.size > 0 || room.displaySockets.size > 0) continue;
+    let hasLivePlayer = false;
+    for (const p of room.players.values()) {
+      if (!p.isBot && p.connected && p.socket && p.socket.readyState === p.socket.OPEN) {
+        hasLivePlayer = true;
+        break;
+      }
+    }
+    if (hasLivePlayer) continue;
+    clearTimer(room);
+    rooms.delete(room.id);
+    if (joinCodes.get(room.joinCode) === room.id) joinCodes.delete(room.joinCode);
+    removed += 1;
+  }
+  return removed;
 }
 
 function normalize(name) {
@@ -498,7 +570,161 @@ export function clampQuestionCount(level, count) {
   return Math.max(1, Math.min(wanted, bank));
 }
 
-export function createRoom({ churchId, title, map, capacity, questionSeconds, level, questionCount, pin, hostPassword }) {
+export function normalizeQuestionSource(source) {
+  return QUESTION_SOURCES.includes(source) ? source : 'bank';
+}
+
+export function normalizeWelcomeMessage(msg) {
+  if (typeof msg !== 'string') return null;
+  const trimmed = msg.trim().slice(0, WELCOME_MESSAGE_MAX);
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function sanitizeCustomQuestions(input) {
+  if (!Array.isArray(input)) return [];
+  const out = [];
+  for (const raw of input) {
+    if (out.length >= MAX_CUSTOM_QUESTIONS) break;
+    if (!raw || typeof raw !== 'object') continue;
+    const text = String(raw.text ?? '').trim().slice(0, CUSTOM_TEXT_MAX);
+    if (text.length < CUSTOM_TEXT_MIN) continue;
+    const ans = String(raw.answer ?? '').trim().toUpperCase();
+    if (ans !== 'O' && ans !== 'X') continue;
+    const expRaw = raw.explanation !== undefined && raw.explanation !== null ? String(raw.explanation).trim().slice(0, CUSTOM_EXPLANATION_MAX) : '';
+    const category = CATEGORIES.includes(raw.category) ? raw.category : 'bible';
+    out.push({
+      id: `custom-${out.length + 1}`,
+      text,
+      answer: ans,
+      explanation: expRaw || null,
+      category,
+      isCustom: true,
+    });
+  }
+  return out;
+}
+
+function clampRoomQuestionCount(room, count) {
+  const customLen = (room.customQuestions || []).length;
+  const source = room.questionSource || 'bank';
+  if (source === 'custom' && customLen > 0) {
+    const wanted = count ? Math.max(1, Math.round(Number(count)) || customLen) : customLen;
+    return Math.max(1, Math.min(wanted, customLen));
+  }
+  if (source === 'mix' && customLen > 0) {
+    const bankMax = availableQuestionCount(room.level, hiddenQuestionIds());
+    const maxPool = customLen + bankMax;
+    const wanted = count ? Math.max(1, Math.round(Number(count)) || DEFAULT_QUESTION_COUNT) : DEFAULT_QUESTION_COUNT;
+    return Math.max(1, Math.min(wanted, maxPool));
+  }
+  return clampQuestionCount(room.level, count);
+}
+
+function interleaveQuestions(customPick, bankPick) {
+  if (customPick.length === 0) return bankPick;
+  if (bankPick.length === 0) return customPick;
+  const total = customPick.length + bankPick.length;
+  const out = new Array(total);
+  const customPositions = new Set();
+  for (let i = 0; i < customPick.length; i++) {
+    let pos = Math.floor(((i + 0.5) * total) / customPick.length);
+    while (customPositions.has(pos) && pos < total - 1) pos += 1;
+    while (customPositions.has(pos) && pos > 0) pos -= 1;
+    customPositions.add(pos);
+  }
+  let ci = 0;
+  let bi = 0;
+  for (let i = 0; i < total; i++) {
+    if (customPositions.has(i) && ci < customPick.length) out[i] = customPick[ci++];
+    else if (bi < bankPick.length) out[i] = bankPick[bi++];
+    else out[i] = customPick[ci++];
+  }
+  return out;
+}
+
+function spawnPracticeBots(room, botCount) {
+  const n = clamp(Math.floor(Number(botCount) || 0), 0, PRACTICE_BOT_PROFILES.length);
+  for (const [id, p] of [...room.players.entries()]) {
+    if (p.isBot) room.players.delete(id);
+  }
+  room.practiceMode = n > 0;
+  room.practiceBotCount = n;
+  if (n === 0) return;
+  const now = Date.now();
+  for (let i = 0; i < n; i++) {
+    const profile = PRACTICE_BOT_PROFILES[i];
+    const id = `bot-${i + 1}`;
+    const bot = {
+      id,
+      nickname: profile.nickname,
+      avatar: profile.avatar,
+      socket: null,
+      side: null,
+      score: 0,
+      streak: 0,
+      bestStreak: 0,
+      correctCount: 0,
+      isBot: true,
+      connected: true,
+      teamId: null,
+      recordKey: null,
+      cosmetics: {},
+      lastEmoteAt: 0,
+      motion: createMotion(),
+      botAI: {
+        decideAt: 0,
+        decided: false,
+        initialChoice: null,
+        switchAt: 0,
+        switched: false,
+        nextIdleAt: now + 900 + Math.random() * 1800,
+        revealActed: false,
+      },
+    };
+    room.players.set(id, bot);
+    if (room.team.enabled) bot.teamId = smallestTeamId(room);
+  }
+  markLobbyActive(room, now, 3000);
+}
+
+function scheduleBotsForQuestion(room, now = Date.now()) {
+  if (!room.practiceMode) return;
+  const q = currentQuestion(room);
+  if (!q) return;
+  const opposite = q.answer === 'O' ? 'X' : 'O';
+  for (const p of room.players.values()) {
+    if (!p.isBot || !p.botAI) continue;
+    const decideDelay = 1500 + Math.random() * 3000; // 1.5s ~ 4.5s
+    const pickCorrect = Math.random() < 0.7;
+    const initialChoice = pickCorrect ? q.answer : opposite;
+    const willSwitch = Math.random() < 0.28;
+    const switchDelay = decideDelay + 2000 + Math.random() * 2500;
+    p.botAI.decideAt = now + decideDelay;
+    p.botAI.decided = false;
+    p.botAI.initialChoice = initialChoice;
+    p.botAI.switchAt = willSwitch ? now + switchDelay : 0;
+    p.botAI.switched = false;
+    p.botAI.revealActed = false;
+  }
+}
+
+export function createRoom({
+  churchId,
+  title,
+  map,
+  capacity,
+  questionSeconds,
+  level,
+  questionCount,
+  pin,
+  hostPassword,
+  customQuestions,
+  questionSource,
+  questionFocus,
+  welcomeMessage,
+  finalDouble,
+  practiceBots,
+}) {
   const church = getChurch(churchId);
   if (!church) throw new Error('교회를 찾을 수 없어요.');
   const roomHostPassword = normalizeHostPassword(hostPassword);
@@ -507,6 +733,10 @@ export function createRoom({ churchId, title, map, capacity, questionSeconds, le
     if (pin) throw new Error('진행자 비밀번호는 방 PIN과 다르게 정해 주세요.');
     while (roomPin === roomHostPassword) roomPin = normalizeRoomPin(); // 자동 PIN 이 우연히 같으면 다시 뽑는다
   }
+  const now = Date.now();
+  const normalizedLevel = normalizeLevel(level);
+  const sanitizedCustom = sanitizeCustomQuestions(customQuestions);
+  const resolvedSource = normalizeQuestionSource(questionSource);
   const room = {
     id: randomUUID(),
     pin: roomPin,
@@ -520,7 +750,7 @@ export function createRoom({ churchId, title, map, capacity, questionSeconds, le
     churchId,
     title: (title || '방').trim(),
     map: map || 'sanctuary',
-    level: normalizeLevel(level),
+    level: normalizedLevel,
     capacity: capacity === 'unlimited' ? 'unlimited' : Number(capacity) || 8,
     hostSockets: new Set(), // 진행 권한이 있는 접속들 (진행자 화면 · 휴대폰 리모컨)
     displaySockets: new Set(), // 송출 화면 접속들 (보기만)
@@ -532,7 +762,14 @@ export function createRoom({ churchId, title, map, capacity, questionSeconds, le
     onTimeout: null,
     players: new Map(), // deviceId -> player
     status: 'lobby', // lobby | question | reveal | finished
-    questionCount: clampQuestionCount(level, questionCount),
+    customQuestions: sanitizedCustom,
+    questionSource: resolvedSource,
+    questionFocus: normalizeFocus(questionFocus),
+    welcomeMessage: normalizeWelcomeMessage(welcomeMessage),
+    finalDouble: Boolean(finalDouble),
+    practiceMode: false,
+    practiceBotCount: 0,
+    questionCount: DEFAULT_QUESTION_COUNT,
     questions: [],
     currentIndex: -1,
     answers: new Map(), // deviceId -> 'O' | 'X'
@@ -541,9 +778,17 @@ export function createRoom({ churchId, title, map, capacity, questionSeconds, le
     lastResult: null,
     questionDurationMs: questionSeconds ? Math.max(1000, Math.round(Number(questionSeconds) * 1000)) : QUESTION_DURATION_MS,
     groupCode: null, // 출석·달란트를 기록할 반 코드 (교사 PIN 확인 후에만 연결)
+    classArk: null, // 연결된 반의 방주 현황 캐시
     team: { enabled: false, count: 2, bonus: DEFAULT_TEAM_BONUS },
     finalResult: null, // 게임이 끝나면 채워지는 결과 요약 (MVP, 팀 승패, 달란트)
+    createdAt: now,
+    lastActivityAt: now,
+    lobbyActiveUntil: 0,
   };
+  room.questionCount = clampRoomQuestionCount(room, questionCount);
+  if (Number(practiceBots) > 0) {
+    spawnPracticeBots(room, practiceBots);
+  }
   rooms.set(room.id, room);
   joinCodes.set(room.joinCode, room.id);
   return room;
@@ -554,6 +799,7 @@ export function getRoom(roomId) {
 }
 
 export function joinRoom(room, { deviceId, nickname, avatar }) {
+  touchRoom(room);
   let player = room.players.get(deviceId);
   if (!player) {
     const activeCount = room.players.size;
@@ -567,10 +813,15 @@ export function joinRoom(room, { deviceId, nickname, avatar }) {
       socket: null,
       side: null,
       score: 0,
+      streak: 0,
+      bestStreak: 0,
+      correctCount: 0,
+      isBot: false,
       connected: true,
       teamId: null,
       recordKey: null, // 반 기록에 연결된 닉네임 키 (닉네임 주인 확인을 통과한 경우만)
       cosmetics: {}, // 상점에서 사서 착용한 아이템 { hat, outfit, extra }
+      lastEmoteAt: 0,
       motion: createMotion(),
     };
     room.players.set(deviceId, player);
@@ -584,22 +835,83 @@ export function joinRoom(room, { deviceId, nickname, avatar }) {
   return player;
 }
 
-export function startQuiz(room, questionCount) {
+export function startQuiz(room, questionCountOrOptions) {
   clearTimer(room);
+  touchRoom(room);
   room.paused = false;
   room.remainingMs = null;
-  const count = clampQuestionCount(room.level, questionCount || room.questionCount);
+
+  const opts =
+    questionCountOrOptions && typeof questionCountOrOptions === 'object'
+      ? questionCountOrOptions
+      : { questionCount: questionCountOrOptions };
+
+  if (opts.customQuestions !== undefined) {
+    room.customQuestions = sanitizeCustomQuestions(opts.customQuestions);
+  }
+  if (opts.questionSource !== undefined) {
+    room.questionSource = normalizeQuestionSource(opts.questionSource);
+  }
+  if (opts.questionFocus !== undefined) {
+    room.questionFocus = normalizeFocus(opts.questionFocus);
+  }
+  if (opts.welcomeMessage !== undefined) {
+    room.welcomeMessage = normalizeWelcomeMessage(opts.welcomeMessage);
+  }
+  if (opts.finalDouble !== undefined) {
+    room.finalDouble = Boolean(opts.finalDouble);
+  }
+  if (opts.practiceBots !== undefined) {
+    spawnPracticeBots(room, opts.practiceBots);
+  }
+
+  const requestedCount = opts.questionCount || room.questionCount;
+  const customList = room.customQuestions || [];
+  const source = room.questionSource || 'bank';
   const excludeIds = recentIdsForChurch(room.churchId);
-  // excludeIds = 최근에 낸 문제(약한 제외), hiddenIds = 신고로 숨긴 문제(강한 제외: 모자라도 넣지 않음).
-  // 숨김은 문제를 뽑는 이 시점에만 본다 — 이미 진행 중인 방의 문제는 중간에 빼지 않는다.
-  room.questions = selectQuizQuestions({ level: room.level, count, excludeIds, hiddenIds: hiddenQuestionIds() });
-  recordPlayedForChurch(room.churchId, room.questions.map((q) => q.id));
+
+  if (source === 'custom' && customList.length > 0) {
+    const count = clampRoomQuestionCount(room, requestedCount);
+    room.questions = customList.slice(0, count).map((q) => ({ ...q }));
+  } else if (source === 'mix' && customList.length > 0) {
+    const count = clampRoomQuestionCount(room, requestedCount);
+    const customPick = customList.slice(0, count).map((q) => ({ ...q }));
+    const bankNeed = Math.max(0, count - customPick.length);
+    const bankPick =
+      bankNeed > 0
+        ? selectQuizQuestions({
+            level: room.level,
+            count: bankNeed,
+            excludeIds,
+            hiddenIds: hiddenQuestionIds(),
+            focus: room.questionFocus,
+          })
+        : [];
+    room.questions = interleaveQuestions(customPick, bankPick);
+    if (bankPick.length > 0) recordPlayedForChurch(room.churchId, bankPick.map((q) => q.id));
+  } else {
+    const count = clampQuestionCount(room.level, requestedCount);
+    // excludeIds = 최근에 낸 문제(약한 제외), hiddenIds = 신고로 숨긴 문제(강한 제외: 모자라도 넣지 않음).
+    // 숨김은 문제를 뽑는 이 시점에만 본다 — 이미 진행 중인 방의 문제는 중간에 빼지 않는다.
+    room.questions = selectQuizQuestions({
+      level: room.level,
+      count,
+      excludeIds,
+      hiddenIds: hiddenQuestionIds(),
+      focus: room.questionFocus,
+    });
+    recordPlayedForChurch(room.churchId, room.questions.map((q) => q.id));
+  }
+
   room.currentIndex = -1;
   room.lastResult = null;
   room.finalResult = null;
   for (const p of room.players.values()) {
     p.score = 0;
     p.side = null;
+    p.streak = 0;
+    p.bestStreak = 0;
+    p.correctCount = 0;
     if (room.team.enabled && !activeTeamIds(room).includes(p.teamId)) p.teamId = smallestTeamId(room);
   }
 }
@@ -607,6 +919,10 @@ export function startQuiz(room, questionCount) {
 export function currentQuestion(room) {
   if (room.currentIndex < 0 || room.currentIndex >= room.questions.length) return null;
   return room.questions[room.currentIndex];
+}
+
+export function isFinalDoubleQuestion(room, index = room.currentIndex) {
+  return Boolean(room.finalDouble && room.questions.length > 0 && index === room.questions.length - 1);
 }
 
 export function clearTimer(room) {
@@ -618,6 +934,8 @@ export function clearTimer(room) {
 
 export function advanceQuestion(room, onTimeout) {
   clearTimer(room);
+  const now = Date.now();
+  touchRoom(room, now);
   room.paused = false;
   room.remainingMs = null;
   room.onTimeout = onTimeout;
@@ -632,8 +950,9 @@ export function advanceQuestion(room, onTimeout) {
     return;
   }
   room.status = 'question';
-  room.deadline = Date.now() + room.questionDurationMs;
+  room.deadline = now + room.questionDurationMs;
   room.timer = setTimeout(() => onTimeout(room), room.questionDurationMs);
+  scheduleBotsForQuestion(room, now);
 }
 
 // 문제 시간 멈춤(진행자 전용): 남은 시간을 기억해 두고 타이머를 끈다.
@@ -641,6 +960,7 @@ export function advanceQuestion(room, onTimeout) {
 export function pauseQuestion(room, now = Date.now()) {
   if (room.status !== 'question' || room.paused) return false;
   clearTimer(room);
+  touchRoom(room, now);
   room.remainingMs = Math.max(0, (room.deadline ?? now) - now);
   room.deadline = null;
   room.paused = true;
@@ -649,6 +969,7 @@ export function pauseQuestion(room, now = Date.now()) {
 
 export function resumeQuestion(room, now = Date.now()) {
   if (room.status !== 'question' || !room.paused) return false;
+  touchRoom(room, now);
   const left = Math.max(0, room.remainingMs ?? 0);
   room.paused = false;
   room.remainingMs = null;
@@ -664,6 +985,7 @@ export function resumeQuestion(room, now = Date.now()) {
 export function endQuiz(room) {
   if (room.status !== 'question' && room.status !== 'reveal') return false;
   clearTimer(room);
+  touchRoom(room);
   const played = room.status === 'reveal' ? room.currentIndex + 1 : room.currentIndex;
   room.questions = room.questions.slice(0, Math.max(0, played));
   room.currentIndex = room.questions.length;
@@ -682,28 +1004,145 @@ export function endQuiz(room) {
 export function kickPlayer(room, playerId) {
   const player = room.players.get(playerId);
   if (!player) return null;
+  touchRoom(room);
   room.players.delete(playerId);
   room.answers.delete(playerId);
-  room.kicked.add(playerId);
+  if (!player.isBot) room.kicked.add(playerId);
   return player;
 }
 
-// O / X / 아무 데도 아님 — 지금 서 있는 자리 기준 인원 (리모컨의 응답 현황).
+// O / X / 아무 데도 아님 — 지금 서 있는 자리 기준 인원 (리모컨·무대의 실시간 응답 현황).
 export function zoneCounts(room) {
-  const counts = { O: 0, X: 0, none: 0 };
+  const counts = { O: 0, X: 0, none: 0, total: room.players.size };
   for (const p of room.players.values()) counts[zoneAt(p.motion.pos) ?? 'none'] += 1;
   return counts;
 }
 
+// 문제 진행 중 O/X 자유 재선택 허용: 학생이 마지막 순간에도 마음을 바꿔 이동할 수 있다.
 export function recordAnswer(room, deviceId, choice) {
   if (room.status !== 'question') return false;
   const player = room.players.get(deviceId);
   if (!player) return false;
-  if (room.answers.has(deviceId)) return false;
   if (choice !== 'O' && choice !== 'X') return false;
+  touchRoom(room);
   room.answers.set(deviceId, choice);
   player.side = choice;
   return true;
+}
+
+export const submitAnswer = recordAnswer;
+
+// 빠른 감정표현(이모트): 허용 목록 + 2초 쿨타임 확인.
+export function recordPlayerEmote(room, deviceId, emote, now = Date.now()) {
+  const player = room.players.get(deviceId);
+  if (!player) return null;
+  if (!ALLOWED_EMOTES.has(emote)) return null;
+  if (now - (player.lastEmoteAt || 0) < EMOTE_COOLDOWN_MS) return null;
+  player.lastEmoteAt = now;
+  touchRoom(room, now);
+  return { playerId: player.id, emote, at: now };
+}
+
+// 혼자 체험 모드 가상 학생(봇) AI 틱.
+// 반환값: 봇이 O/X 선택을 바꿔 roomState 브로드캐스트가 필요한지 여부.
+const LOBBY_BOT_EMOTES = ['amen', 'fighting', 'haha', 'party'];
+
+export function tickRoomBots(room, now = Date.now(), onBotEmote = null) {
+  if (!room.practiceMode || room.status === 'finished') return false;
+  let hasViewer = room.hostSockets.size > 0 || room.displaySockets.size > 0;
+  if (!hasViewer) {
+    for (const p of room.players.values()) {
+      if (!p.isBot && p.connected) {
+        hasViewer = true;
+        break;
+      }
+    }
+  }
+  if (!hasViewer) return false;
+  let answerChanged = false;
+
+  if (room.status === 'lobby') {
+    for (const p of room.players.values()) {
+      if (!p.isBot || !p.botAI) continue;
+      if (now < p.botAI.nextIdleAt) continue;
+      p.botAI.nextIdleAt = now + 2200 + Math.random() * 3200;
+      const roll = Math.random();
+      if (roll < 0.45) {
+        // 대기 구역(z 7.0~8.5) 안에서 살짝 걸어 다니기
+        p.motion.autoTarget = {
+          x: MAP_BOUNDS.xmin + 1.2 + Math.random() * (MAP_BOUNDS.xmax - MAP_BOUNDS.xmin - 2.4),
+          z: 7.0 + Math.random() * 1.4,
+        };
+        markLobbyActive(room, now, 2500);
+      } else if (roll < 0.78) {
+        requestPlayerJump(room, p.id, now);
+      } else if (onBotEmote) {
+        const emote = LOBBY_BOT_EMOTES[Math.floor(Math.random() * LOBBY_BOT_EMOTES.length)];
+        const ev = recordPlayerEmote(room, p.id, emote, now);
+        if (ev) onBotEmote(room, ev);
+      }
+    }
+    return false;
+  }
+
+  if (room.status === 'question' && !room.paused) {
+    const q = currentQuestion(room);
+    if (!q) return false;
+    const opposite = q.answer === 'O' ? 'X' : 'O';
+    for (const p of room.players.values()) {
+      if (!p.isBot || !p.botAI) continue;
+      if (!p.botAI.decided && p.botAI.decideAt > 0 && now >= p.botAI.decideAt) {
+        p.botAI.decided = true;
+        const choice = p.botAI.initialChoice || q.answer;
+        if (recordAnswer(room, p.id, choice)) {
+          setAutoWalkTarget(room, p.id, choice);
+          answerChanged = true;
+        }
+      } else if (
+        p.botAI.decided &&
+        !p.botAI.switched &&
+        p.botAI.switchAt > 0 &&
+        now >= p.botAI.switchAt &&
+        (!room.deadline || room.deadline - now > 2500)
+      ) {
+        p.botAI.switched = true;
+        const nextChoice = p.side === 'O' ? 'X' : 'O';
+        const finalChoice = nextChoice === q.answer || Math.random() < 0.5 ? nextChoice : opposite;
+        if (finalChoice !== p.side && recordAnswer(room, p.id, finalChoice)) {
+          setAutoWalkTarget(room, p.id, finalChoice);
+          answerChanged = true;
+          if (onBotEmote && Math.random() < 0.6) {
+            const ev = recordPlayerEmote(room, p.id, 'whoa', now);
+            if (ev) onBotEmote(room, ev);
+          }
+        }
+      }
+    }
+    return answerChanged;
+  }
+
+  if (room.status === 'reveal' && room.lastResult) {
+    const correctSet = new Set(room.lastResult.correctPlayerIds || []);
+    for (const p of room.players.values()) {
+      if (!p.isBot || !p.botAI || p.botAI.revealActed) continue;
+      p.botAI.revealActed = true;
+      const right = correctSet.has(p.id);
+      if (right) {
+        requestPlayerJump(room, p.id, now);
+        if (onBotEmote && Math.random() < 0.55) {
+          const emote = Math.random() < 0.5 ? 'party' : 'amen';
+          const ev = recordPlayerEmote(room, p.id, emote, now);
+          if (ev) onBotEmote(room, ev);
+        }
+      } else if (onBotEmote && Math.random() < 0.35) {
+        const emote = Math.random() < 0.5 ? 'whoa' : 'haha';
+        const ev = recordPlayerEmote(room, p.id, emote, now);
+        if (ev) onBotEmote(room, ev);
+      }
+    }
+  }
+
+  return false;
 }
 
 // Answer resolution rule: whichever O/X zone the avatar is physically
@@ -713,7 +1152,10 @@ export function recordAnswer(room, deviceId, choice) {
 export function revealAnswer(room) {
   if (room.status !== 'question') return;
   clearTimer(room);
+  touchRoom(room);
   const q = currentQuestion(room);
+  const isFinalDouble = isFinalDoubleQuestion(room);
+  const pointsAwarded = isFinalDouble ? 2 : 1;
   room.status = 'reveal';
   room.deadline = null;
   room.paused = false;
@@ -723,8 +1165,13 @@ export function revealAnswer(room) {
     const zone = zoneAt(player.motion.pos);
     player.side = zone;
     if (zone === q.answer) {
-      player.score += 1;
+      player.score += pointsAwarded;
+      player.streak = (player.streak || 0) + 1;
+      player.bestStreak = Math.max(player.bestStreak || 0, player.streak);
+      player.correctCount = (player.correctCount || 0) + 1;
       correctPlayerIds.push(deviceId);
+    } else {
+      player.streak = 0;
     }
   }
   room.lastResult = {
@@ -733,6 +1180,8 @@ export function revealAnswer(room) {
     correctPlayerIds,
     explanation: q.explanation ?? null,
     category: q.category ?? null,
+    pointsAwarded,
+    isFinalDouble,
   };
 }
 
@@ -746,6 +1195,7 @@ export function serializeRoom(room, { forHost = false, view } = {}) {
   const v = view || (forHost ? 'host' : 'player');
   const staff = v === 'host' || v === 'remote';
   const q = currentQuestion(room);
+  const church = getChurch(room.churchId);
   let remotes = 0;
   for (const s of room.hostSockets) if (s.attachments?.get(room.id) === 'remote') remotes += 1;
   return {
@@ -764,11 +1214,18 @@ export function serializeRoom(room, { forHost = false, view } = {}) {
       : {}),
     ...(staff ? { hostPassword: room.hostPassword, controlKey: room.controlKey, kickedCount: room.kicked.size } : {}),
     churchId: room.churchId,
+    ...(church ? { churchName: church.name } : {}),
+    welcomeMessage: room.welcomeMessage ?? null,
     title: room.title,
     map: room.map,
     level: room.level,
     capacity: room.capacity,
     questionCount: room.questionCount,
+    questionFocus: room.questionFocus || 'mixed',
+    questionSource: room.questionSource || 'bank',
+    customQuestionCount: (room.customQuestions || []).length,
+    finalDouble: !!room.finalDouble,
+    practiceMode: !!room.practiceMode,
     status: room.status,
     players: [...room.players.values()].map((p) => ({
       id: p.id,
@@ -780,8 +1237,14 @@ export function serializeRoom(room, { forHost = false, view } = {}) {
       teamId: room.team.enabled ? p.teamId : null,
       cosmetics: p.cosmetics || {},
       recorded: !!p.recordKey,
+      streak: p.streak || 0,
+      bestStreak: p.bestStreak || 0,
+      correctCount: p.correctCount || 0,
+      isBot: !!p.isBot,
     })),
     groupCode: room.groupCode,
+    classArk: room.groupCode ? room.classArk || null : null,
+    ...(room.status === 'question' || room.status === 'reveal' ? { zoneCounts: zoneCounts(room) } : {}),
     team: serializeTeam(room),
     finalResult: room.status === 'finished' ? room.finalResult : null,
     hasHost: room.hostSockets.size > 0,
@@ -800,6 +1263,8 @@ export function serializeRoom(room, { forHost = false, view } = {}) {
             deadline: room.deadline,
             paused: !!room.paused,
             remainingMs: room.paused ? room.remainingMs : null,
+            isFinalDouble: isFinalDoubleQuestion(room),
+            isCustom: !!(q && q.isCustom),
             ...(v === 'remote' && q ? { answer: q.answer, explanation: q.explanation ?? null } : {}),
           }
         : null,
@@ -874,6 +1339,7 @@ export function setTeamMode(room, { enabled, count, bonus } = {}) {
   if (room.status !== 'lobby' && room.status !== 'finished') {
     throw new Error('팀 설정은 게임 시작 전에만 바꿀 수 있어요.');
   }
+  touchRoom(room);
   const t = room.team;
   const prevCount = t.count;
   if (count !== undefined) t.count = clamp(Math.round(Number(count)) || 2, 2, TEAM_DEFS.length);
@@ -892,6 +1358,7 @@ export function assignTeam(room, playerId, teamId) {
   const player = room.players.get(playerId);
   if (!player) throw new Error('참가자를 찾을 수 없어요.');
   if (!activeTeamIds(room).includes(teamId)) throw new Error('없는 팀이에요.');
+  touchRoom(room);
   player.teamId = teamId;
 }
 
@@ -924,10 +1391,16 @@ function serializeTeam(room) {
 // - MVP: 최고 득점자(들), 0점이면 없음
 // - 팀 승패: 평균이 가장 높은 팀이 이긴 팀. 동률이면 공동 우승(무승부),
 //   모든 팀이 동률이면 진 팀 없음.
+// - topStreaks: 2연속 이상 맞힌 상위 3명
 export function buildFinalResult(room) {
   const players = [...room.players.values()];
   const top = Math.max(0, ...players.map((p) => p.score));
   const mvpIds = top > 0 ? players.filter((p) => p.score === top).map((p) => p.id) : [];
+  const topStreaks = players
+    .filter((p) => (p.bestStreak || 0) >= 2)
+    .sort((a, b) => (b.bestStreak || 0) - (a.bestStreak || 0) || b.score - a.score)
+    .slice(0, 3)
+    .map((p) => ({ id: p.id, nickname: p.nickname, bestStreak: p.bestStreak }));
   let team = null;
   if (room.team.enabled) {
     const teams = teamStandings(room).filter((t) => t.size > 0);
@@ -949,6 +1422,7 @@ export function buildFinalResult(room) {
     team,
     awards: [], // 반이 연결돼 있으면 index.js 가 채운다
     recorded: false,
+    topStreaks,
   };
 }
 

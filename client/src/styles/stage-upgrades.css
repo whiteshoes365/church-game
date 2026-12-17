@@ -1,0 +1,434 @@
+/* ==========================================================================
+   3D 무대 업그레이드 · 카운트다운 · 연속 정답 · 이모트 말풍선 · O/X 현황 · 로비 배지
+   (index.css 를 건드리지 않고 RoomStage / QuestionTimerBar / VoxelCharacter 에서 불러 쓴다)
+   ========================================================================== */
+
+/* ---- 1. 카운트다운 타이머 바 & 남은 초 배지 ---- */
+.timer-bar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.question-banner-meta .timer-bar-wrap {
+  flex: 1;
+  width: auto;
+  min-width: 110px;
+  gap: 10px;
+}
+
+.question-strip .timer-bar-wrap {
+  width: auto;
+  flex-shrink: 0;
+}
+
+.timer-bar-wrap .timer-bar {
+  flex: 1;
+  min-width: 60px;
+}
+
+.timer-bar.urgent {
+  border-color: #b91c1c;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.28);
+}
+
+.timer-bar-fill.urgent {
+  background: linear-gradient(90deg, #ff5f52 0%, #dc2626 100%);
+  /* 폭 전환 금지 (기기 간 정확한 동기화 유지) */
+  transition: none;
+}
+
+.timer-sec-badge {
+  flex-shrink: 0;
+  font-family: 'Galmuri11', 'DungGeunMo', monospace;
+  font-size: clamp(13px, 1.15vw, 20px);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  padding: 2px 9px;
+  color: #1c2330;
+  background: #fffdf7;
+  border: 2px solid #1c2330;
+  white-space: nowrap;
+}
+
+.question-banner-meta .timer-sec-badge {
+  border-width: 3px;
+  padding: 3px 10px;
+}
+
+.timer-sec-badge.paused {
+  background: #f3f0e6;
+  color: #6b7280;
+  border-color: #6b7280;
+}
+
+.timer-sec-badge.urgent {
+  background: #e53935;
+  color: #ffffff;
+  border-color: #7f1010;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.35);
+  box-shadow: 0 2px 8px rgba(229, 57, 53, 0.45);
+  animation: timer-urgent-pulse 0.55s ease-in-out infinite;
+}
+
+@keyframes timer-urgent-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: scale(1.09);
+    filter: brightness(1.12);
+  }
+}
+
+/* ---- 2. 마지막 문제 2배 역전 찬스 배지 ---- */
+.question-banner.final-double {
+  border-color: #c77b00;
+  box-shadow:
+    inset -4px -4px 0 0 rgba(199, 123, 0, 0.28),
+    inset 4px 4px 0 0 rgba(255, 248, 204, 0.72);
+}
+
+.badge-final-double {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: linear-gradient(180deg, #ffe066 0%, #f5a623 100%);
+  color: #3d2100;
+  border: 3px solid #6b3b00;
+  font-family: 'Galmuri11', 'DungGeunMo', monospace;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 2px 0 rgba(107, 59, 0, 0.35);
+  animation: final-double-glow 1.4s ease-in-out infinite;
+}
+
+@keyframes final-double-glow {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.09);
+  }
+}
+
+/* ---- 3. 3D 캐릭터 머리 위 연속 정답 배지 & 이모트 말풍선 ---- */
+.voxel-tag-stack {
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  transform: translate(-50%, -4px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+}
+
+.voxel-tag-stack .gait-chip {
+  position: static;
+  left: auto;
+  bottom: auto;
+  transform: none;
+}
+
+.streak-pill {
+  font-family: 'Galmuri11', 'DungGeunMo', monospace;
+  font-size: clamp(13px, 1.15vw, 19px);
+  font-weight: 800;
+  line-height: 1.15;
+  padding: 2px 9px;
+  color: #ffffff;
+  background: linear-gradient(180deg, #ff9924 0%, #eb4d17 100%);
+  border: 2px solid #2e1103;
+  border-radius: 999px;
+  white-space: nowrap;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.45);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32);
+}
+
+.streak-pill.hot {
+  background: linear-gradient(180deg, #ffd43b 0%, #ff6b1a 60%, #d92626 100%);
+  box-shadow:
+    0 0 10px rgba(255, 148, 36, 0.72),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.streak-pill.small {
+  font-size: clamp(10px, 0.9vw, 15px);
+  padding: 1px 6px;
+}
+
+.emote-bubble {
+  position: relative;
+  font-family: 'Galmuri11', 'DungGeunMo', monospace;
+  font-size: clamp(15px, 1.45vw, 24px);
+  font-weight: 800;
+  line-height: 1.15;
+  padding: 4px 11px;
+  color: #1c2330;
+  background: #fffef8;
+  border: 3px solid #1c2330;
+  border-radius: 10px;
+  white-space: nowrap;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.26);
+  animation: emote-pop 0.32s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.emote-bubble::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 6px solid #1c2330;
+}
+
+.emote-bubble.small {
+  font-size: clamp(12px, 1.1vw, 18px);
+  padding: 2px 8px;
+  border-width: 2px;
+  border-radius: 8px;
+}
+
+.emote-bubble.small::after {
+  border-left-width: 4px;
+  border-right-width: 4px;
+  border-top-width: 5px;
+}
+
+@keyframes emote-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.55);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 2D 대체 화면용 캐릭터 위 배지 */
+.map-avatar-float {
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  transform: translate(-50%, -2px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* ---- 4. 실시간 O / X 현황 오버레이 + 블라인드 토글 ---- */
+.stage-ox-overlay {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 11px;
+  min-width: 196px;
+  background: rgba(255, 253, 245, 0.94);
+  border: 3px solid #1c2330;
+  box-shadow: 3px 3px 0 rgba(28, 35, 48, 0.28);
+  backdrop-filter: blur(4px);
+}
+
+.stage-ox-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.stage-ox-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Galmuri11', 'DungGeunMo', monospace;
+  font-size: clamp(13px, 1.15vw, 18px);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stage-ox-o {
+  color: #1f8a42;
+}
+
+.stage-ox-x {
+  color: #cf342a;
+}
+
+.stage-ox-sep {
+  color: #7c8594;
+}
+
+.stage-ox-counts.blind .stage-ox-o,
+.stage-ox-counts.blind .stage-ox-x {
+  color: #5c6575;
+}
+
+.stage-ox-blind-btn {
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.15;
+  padding: 4px 8px;
+  color: #1c2330;
+  background: #ffffff;
+  border: 2px solid #1c2330;
+  white-space: nowrap;
+  box-shadow: inset -2px -2px 0 rgba(0, 0, 0, 0.12);
+}
+
+.stage-ox-blind-btn:hover {
+  background: #fff5d6;
+}
+
+.stage-ox-blind-btn:active {
+  transform: translateY(1px);
+}
+
+.stage-ox-split {
+  display: flex;
+  width: 100%;
+  height: 8px;
+  background: #dde3ec;
+  border: 2px solid #1c2330;
+  overflow: hidden;
+}
+
+.stage-ox-fill-o {
+  background: #3ab35a;
+  height: 100%;
+}
+
+.stage-ox-fill-x {
+  background: #e2483d;
+  height: 100%;
+  margin-left: auto;
+}
+
+/* ---- 5. 로비 무대 상단 리본 & 배지 (환영 인사 · 우리 반 방주 · 혼자 체험 모드) ---- */
+.stage-lobby-overlays {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.stage-welcome-ribbon {
+  max-width: min(92%, 720px);
+  padding: 6px 18px;
+  font-family: 'Galmuri11', 'DungGeunMo', monospace;
+  font-size: clamp(14px, 1.3vw, 22px);
+  font-weight: 800;
+  line-height: 1.25;
+  text-align: center;
+  color: #4a2a04;
+  background: linear-gradient(135deg, #fff9e6 0%, #ffe6a3 100%);
+  border: 3px solid #8c5a14;
+  box-shadow:
+    0 3px 0 rgba(140, 90, 20, 0.32),
+    0 4px 12px rgba(0, 0, 0, 0.14);
+  word-break: keep-all;
+}
+
+.stage-lobby-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.stage-lobby-pill {
+  font-family: 'Galmuri11', 'DungGeunMo', monospace;
+  font-size: clamp(12px, 1.05vw, 17px);
+  font-weight: 800;
+  padding: 4px 12px;
+  border: 3px solid #1c2330;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.22);
+  white-space: nowrap;
+}
+
+.stage-lobby-pill.ark {
+  background: #e6f6ff;
+  color: #0e4a73;
+  border-color: #1c5f8c;
+}
+
+.stage-lobby-pill.practice {
+  background: #f2ebff;
+  color: #4b248c;
+  border-color: #5b31a8;
+}
+
+/* ---- 6. 2D 대체 화면 맵 테마별 바닥 색감 ---- */
+.map-area.map-sanctuary {
+  background-color: #e6d1ae;
+  background-image:
+    linear-gradient(0deg, rgba(120, 82, 36, 0.12) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(120, 82, 36, 0.12) 1px, transparent 1px),
+    repeating-linear-gradient(90deg, rgba(196, 152, 92, 0.22) 0 42px, transparent 42px 84px);
+  background-size: 32px 32px, 32px 32px, 100% 100%;
+}
+
+.map-area.map-playground {
+  background-color: #62c44d;
+  background-image:
+    linear-gradient(0deg, rgba(255, 255, 255, 0.12) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.12) 1px, transparent 1px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.14) 0 48px, transparent 48px 96px);
+  background-size: 32px 32px, 32px 32px, 100% 100%;
+}
+
+.map-area.map-forest {
+  background-color: #54a644;
+  background-image:
+    linear-gradient(0deg, rgba(0, 0, 0, 0.09) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.09) 1px, transparent 1px),
+    radial-gradient(circle at 20% 25%, rgba(154, 166, 146, 0.32) 0 18px, transparent 19px),
+    radial-gradient(circle at 80% 75%, rgba(154, 166, 146, 0.32) 0 18px, transparent 19px);
+  background-size: 32px 32px, 32px 32px, 100% 100%, 100% 100%;
+}
+
+@media (max-width: 720px) {
+  .stage-ox-overlay {
+    top: 8px;
+    right: 8px;
+    min-width: 156px;
+    padding: 6px 8px;
+  }
+  .stage-ox-blind-btn {
+    font-size: 11px;
+    padding: 3px 6px;
+  }
+}

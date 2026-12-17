@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { gameSocket } from '../ws';
-import type { PlayerSnapshot, RoomSnapshot, PlayerPosition } from '../protocol';
+import type { ActiveEmote, EmoteId, PlayerPosition, PlayerSnapshot, RoomSnapshot } from '../protocol';
 import { loadGroupSession, normalizeGroupCode, saveGroupSession } from '../groupSession';
 import { controlKeys, hostCredentials } from '../hostKeys';
 import { LEVEL_CLASS, LEVEL_LABELS } from '../levels';
@@ -16,16 +16,21 @@ import {
   ScoreList,
   TeamBoard,
 } from '../components/RoomStage';
+import { ShareKit } from '../components/ShareKit';
 import { StaffQuestionReports } from '../components/QuestionReport';
 import { displayUrl, joinQrUrl, joinTextUrl, remoteUrl } from '../joinLink';
 import { useQuestionClock } from '../roomTime';
 import { useRoomMusic } from '../useRoomMusic';
+import '../styles/viral-kit.css';
+
+const EMOTE_TTL_MS = 2600;
 
 export function HostRoom() {
   const { roomId } = useParams<{ roomId: string }>();
   const navigate = useNavigate();
   const [room, setRoom] = useState<RoomSnapshot | null>(null);
   const [positions, setPositions] = useState<Record<string, PlayerPosition>>({});
+  const [activeEmotes, setActiveEmotes] = useState<ActiveEmote[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [linkCode, setLinkCode] = useState(() => loadGroupSession()?.code ?? '');
   const [linkPin, setLinkPin] = useState(() => loadGroupSession()?.pin ?? '');
@@ -44,6 +49,7 @@ export function HostRoom() {
   useEffect(() => {
     if (!roomId) return;
     gameSocket.connect();
+    const timers: number[] = [];
     const open = (password?: string) => {
       gameSocket.send('hostOpenRoom', {
         roomId,
@@ -74,6 +80,19 @@ export function HostRoom() {
         return next;
       });
     });
+    const offEmote = gameSocket.on('emote', (msg) => {
+      if (msg.roomId !== roomId || !msg.playerId || !msg.emote) return;
+      const entry: ActiveEmote = {
+        playerId: String(msg.playerId),
+        emote: msg.emote as EmoteId,
+        at: typeof msg.at === 'number' ? msg.at : Date.now(),
+      };
+      setActiveEmotes((prev) => [...prev.filter((e) => e.playerId !== entry.playerId), entry]);
+      const t = window.setTimeout(() => {
+        setActiveEmotes((prev) => prev.filter((e) => !(e.playerId === entry.playerId && e.at === entry.at)));
+      }, EMOTE_TTL_MS);
+      timers.push(t);
+    });
     const offLinked = gameSocket.on('displayLinked', () => {
       setPairCode('');
       setError(null);
@@ -83,8 +102,10 @@ export function HostRoom() {
       offState();
       offError();
       offPositions();
+      offEmote();
       offAuth();
       offLinked();
+      for (const t of timers) window.clearTimeout(t);
     };
   }, [roomId]);
 
@@ -188,8 +209,11 @@ export function HostRoom() {
             {room.title}
           </h1>
           <p className="subtitle" style={{ textAlign: 'left', margin: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {room.churchName && room.churchName !== '송출 PC' && <span className="badge">⛪ {room.churchName}</span>}
             참여 인원 {room.players.length}명
             <span className={`badge badge-level ${LEVEL_CLASS[room.level]}`}>{LEVEL_LABELS[room.level]}</span>
+            {room.practiceMode && <span className="badge">🧪 혼자 체험 중</span>}
+            {room.finalDouble && <span className="badge">🔥 마지막 2배</span>}
             {team && <span className="badge badge-team">팀 대결</span>}
             {room.groupCode && <span className="badge badge-group">{room.groupCode} 반 기록 중</span>}
             {room.pin && room.status !== 'lobby' && <span className="badge badge-pin">방 PIN {room.pin}</span>}
@@ -260,10 +284,12 @@ export function HostRoom() {
           )}
 
           <ResultTeams room={room} />
-          <RoomStage room={room} positions={positions} />
+          <RoomStage room={room} positions={positions} activeEmotes={activeEmotes} />
         </div>
 
         <div className={`side-panel ${final ? 'side-finished' : ''}`}>
+          {canSetup && <ShareKit room={room} />}
+
           {canSetup && (
             <div className="setup-panel link-guide-panel">
               <b>송출 PC · 리모컨</b>

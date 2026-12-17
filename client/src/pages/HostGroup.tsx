@@ -8,6 +8,7 @@ import { LEVEL_LABELS } from '../levels';
 import { ArkAnimalIcon } from '../components/ArkAnimalIcon';
 import { ARK_SPECIES_INFO, speciesName } from '../ark';
 import type { GroupData, GroupMember, LedgerEntry } from '../protocol';
+import '../styles/viral-kit.css';
 
 type Tab = 'attendance' | 'talent' | 'records' | 'games';
 
@@ -72,6 +73,7 @@ export function HostGroup() {
   const [reason, setReason] = useState('');
   const [newNick, setNewNick] = useState('');
   const [allWeeks, setAllWeeks] = useState(false);
+  const [copiedSummary, setCopiedSummary] = useState(false);
 
   useEffect(() => {
     gameSocket.connect();
@@ -193,6 +195,29 @@ export function HostGroup() {
     setNewNick('');
   }
 
+  async function copyWeeklySummary() {
+    if (!group) return;
+    const lines: string[] = [
+      `📋 [${group.code} 반] 이번 주 출석·방주 요약 (${weekShort(group.currentWeek)}차 · ${thisWeek.label})`,
+      `✅ 이번 주 출석: ${present.length} / ${group.members.length}명`,
+    ];
+    if (present.length > 0) {
+      lines.push(`🙋 출석 친구(닉네임): ${present.map((m) => m.nickname).join(', ')}`);
+    }
+    if (group.mvp.length > 0) {
+      lines.push(`🏆 이번 주 MVP: ${group.mvp.map((m) => m.nickname).join(' · ')} (+${group.mvp[0].weekTalents} 달란트)`);
+    }
+    lines.push(`🚢 우리 반 방주 도감: ${classArk.filled} / ${classArk.total}종`);
+    lines.push('— 닉네임 기준 요약 · 교회학교 3D OX 퀴즈');
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedSummary(true);
+      window.setTimeout(() => setCopiedSummary(false), 2500);
+    } catch {
+      setError('요약 복사에 실패했어요. 브라우저 권한을 확인해 주세요.');
+    }
+  }
+
   return (
     <div className="host-screen group-screen">
       <div className="host-header">
@@ -204,7 +229,10 @@ export function HostGroup() {
             이번 주 {weekShort(group.currentWeek)}차 ({thisWeek.label}) · 친구 {group.members.length}명
           </p>
         </div>
-        <div className="row">
+        <div className="row group-copy-bar">
+          <button type="button" className="btn btn-sm vk-btn-kakao" onClick={copyWeeklySummary}>
+            {copiedSummary ? '✅ 요약 복사됨!' : '💬 이번 주 출석·방주 요약 카톡 복사'}
+          </button>
           {TABS.map((t) => (
             <button key={t.id} className={`btn btn-sm tab-btn ${tab === t.id ? 'btn-primary' : ''}`} onClick={() => setParams({ tab: t.id })}>
               {t.label}

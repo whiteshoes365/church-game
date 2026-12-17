@@ -7,7 +7,7 @@ import { Clouds } from './Clouds';
 import { NAME_TAG_DISTANCE_FACTOR, VoxelCharacter, nameTagHeight } from './VoxelCharacter';
 import { FloorMark } from './FloorMarks';
 import { RevealEffects } from './RevealEffects';
-import type { PlayerPosition, PlayerSnapshot, Rect, RoomStatus, Zones } from '../protocol';
+import type { EmoteId, MapTheme, PlayerPosition, PlayerSnapshot, Rect, RoomStatus, Zones } from '../protocol';
 
 // Fallback zones, identical to the server defaults, used only until the
 // first roomState carrying the authoritative server-sent zones arrives.
@@ -162,12 +162,33 @@ interface Props {
   correctPlayerIds?: string[];
   positions: Record<string, PlayerPosition>;
   zones?: Zones;
+  map?: MapTheme;
+  playerEmotes?: Record<string, { emote: EmoteId; at: number }>;
+  pointsAwarded?: number;
 }
 
-export function HostScene3D({ players, status, correctAnswer, correctPlayerIds, positions, zones = DEFAULT_ZONES }: Props) {
+const LIGHT_BY_MAP: Record<MapTheme, { ambient: number; dirColor: string; dirIntensity: number }> = {
+  sanctuary: { ambient: 0.62, dirColor: '#fff4dc', dirIntensity: 1.12 },
+  playground: { ambient: 0.58, dirColor: '#ffffff', dirIntensity: 1.2 },
+  forest: { ambient: 0.55, dirColor: '#f3ffe8', dirIntensity: 1.15 },
+};
+
+export function HostScene3D({
+  players,
+  status,
+  correctAnswer,
+  correctPlayerIds,
+  positions,
+  zones = DEFAULT_ZONES,
+  map = 'forest',
+  playerEmotes,
+  pointsAwarded,
+}: Props) {
   const revealing = status === 'reveal' && correctAnswer != null;
   const canvasHeight = useThree((state) => state.size.height);
   const lobby = status === 'lobby';
+  const light = LIGHT_BY_MAP[map] ?? LIGHT_BY_MAP.forest;
+  const scorePoints = pointsAwarded ?? POINTS_PER_CORRECT;
 
   // Players spawn near the back of the map (see server randomSpawn) so the
   // fallback before the first `positions` broadcast arrives looks sane rather
@@ -197,10 +218,11 @@ export function HostScene3D({ players, status, correctAnswer, correctPlayerIds, 
   return (
     <>
       <CameraRig />
-      <ambientLight intensity={0.55} />
+      <ambientLight intensity={light.ambient} />
       <directionalLight
         position={[6, 10, 6]}
-        intensity={1.15}
+        color={light.dirColor}
+        intensity={light.dirIntensity}
         castShadow
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
@@ -212,7 +234,7 @@ export function HostScene3D({ players, status, correctAnswer, correctPlayerIds, 
         shadow-camera-bottom={-12}
       />
 
-      <Terrain />
+      <Terrain map={map} />
       <CenterDivider />
       <Clouds />
 
@@ -232,6 +254,7 @@ export function HostScene3D({ players, status, correctAnswer, correctPlayerIds, 
         const pos = positions[p.id];
         const isCorrect = correctPlayerIds ? correctPlayerIds.includes(p.id) : p.side === correctAnswer;
         const reveal: RevealState = revealing ? (isCorrect ? 'correct' : 'wrong') : 'idle';
+        const activeEmote = playerEmotes?.[p.id];
         return (
           <VoxelCharacter
             key={p.id}
@@ -246,6 +269,9 @@ export function HostScene3D({ players, status, correctAnswer, correctPlayerIds, 
             reveal={reveal}
             scale={1.5}
             facing={0}
+            streak={p.streak}
+            emote={activeEmote?.emote ?? null}
+            emoteAt={activeEmote?.at}
           />
         );
       })}
@@ -271,12 +297,13 @@ export function HostScene3D({ players, status, correctAnswer, correctPlayerIds, 
             const isCorrect = correctPlayerIds ? correctPlayerIds.includes(p.id) : p.side === correctAnswer;
             const nameLift = (tiers.get(p.id) ?? 0) * LABEL_TIER;
             const popLift = (popupLifts.get(p.id) ?? 0) * POPUP_LIFT;
+            const streakClearance = (p.streak ?? 0) >= 2 ? 0.3 : 0;
             return (
               <ScorePopup
                 key={`popup-${p.id}`}
-                position={[x, CHARACTER_SCALE * (nameTagHeight(!!p.cosmetics?.hat, nameLift) + POPUP_GAP + popLift), z]}
+                position={[x, CHARACTER_SCALE * (nameTagHeight(!!p.cosmetics?.hat, nameLift) + POPUP_GAP + streakClearance + popLift), z]}
                 correct={isCorrect}
-                points={POINTS_PER_CORRECT}
+                points={scorePoints}
                 delayMs={(popupLifts.get(p.id) ?? index % 4) * 70}
               />
             );

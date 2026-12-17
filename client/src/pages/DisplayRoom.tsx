@@ -6,17 +6,38 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { QrCode } from '../components/QrCode';
 import { MusicPicker } from '../components/MusicPicker';
 import { PinDigits, QuestionBanners, ResultHud, ResultTeams, RoomStage, ScoreList, TeamBoard } from '../components/RoomStage';
+import { ShareKit } from '../components/ShareKit';
+import { QuizPackEditor } from '../components/QuizPackEditor';
 import { displayKeys, getHostKey, saveHostKey } from '../hostKeys';
 import { displayUrl, joinQrUrl, joinTextUrl, pairUrl, remoteUrl } from '../joinLink';
 import { LEVEL_CLASS, LEVEL_LABELS } from '../levels';
 import { music } from '../music';
-import type { Capacity, Level, MapTheme, PlayerPosition, RoomSnapshot } from '../protocol';
+import type {
+  ActiveEmote,
+  Capacity,
+  EmoteId,
+  Level,
+  MapTheme,
+  PlayerPosition,
+  QuestionFocus,
+  QuestionSource,
+  RoomSnapshot,
+} from '../protocol';
 import { useQuestionClock } from '../roomTime';
 import { useRoomMusic } from '../useRoomMusic';
 import { gameSocket } from '../ws';
 import { ClassGuide } from '../components/ClassGuide';
 import { LegalFooter } from '../components/LegalFooter';
 import { QuestionBankNote, type QuestionBankDetail } from '../components/QuestionBankNote';
+import {
+  deleteQuizPack,
+  getLastChurchName,
+  loadQuizPacks,
+  rememberChurch,
+  upsertQuizPack,
+  type QuizPack,
+} from '../quizPacks';
+import '../styles/viral-kit.css';
 
 const MAP_OPTIONS: { value: MapTheme; label: string }[] = [
   { value: 'sanctuary', label: '예배당' },
@@ -24,8 +45,24 @@ const MAP_OPTIONS: { value: MapTheme; label: string }[] = [
   { value: 'forest', label: '숲' },
 ];
 
+const TIMER_OPTIONS = [15, 20, 30] as const;
+
+const FOCUS_OPTIONS: { value: QuestionFocus; label: string }[] = [
+  { value: 'mixed', label: '전체 혼합' },
+  { value: 'bible', label: '성경 집중' },
+  { value: 'season', label: '절기 특집' },
+  { value: 'fun', label: '넌센스·재미' },
+];
+
+const SOURCE_OPTIONS: { value: QuestionSource; label: string }[] = [
+  { value: 'bank', label: '기본 문제 은행' },
+  { value: 'custom', label: '우리 교회 퀴즈팩' },
+  { value: 'mix', label: '퀴즈팩 + 기본 섞기' },
+];
+
 const SETUP_AUTO_HIDE_MS = 45000;
-// 송출 PC에서 바로 만드는 방의 문제 수 (난이도 은행이 이보다 작으면 은행만큼만 나온다).
+const EMOTE_TTL_MS = 2600;
+// 송출 PC에서 바로 만드는 방의 기본 문제 수 (난이도 은행이 이보다 작으면 은행만큼만 나온다).
 const DISPLAY_QUESTION_COUNT = 10;
 
 interface RemoteSetupCard {
@@ -41,14 +78,27 @@ export function DisplayRoom() {
   const [room, setRoom] = useState<RoomSnapshot | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(routeRoomId ?? null);
   const [positions, setPositions] = useState<Record<string, PlayerPosition>>({});
+  const [activeEmotes, setActiveEmotes] = useState<ActiveEmote[]>([]);
   const [pairCode, setPairCode] = useState<string | null>(null);
   const [pairTtl, setPairTtl] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+
+  const [churchNameInput, setChurchNameInput] = useState(() => getLastChurchName());
   const [title, setTitle] = useState('OX 성경 퀴즈');
+  const [welcomeMessage, setWelcomeMessage] = useState('');
   const [map, setMap] = useState<MapTheme>('sanctuary');
-  const [capacity, setCapacity] = useState<Capacity>(8);
+  const [capacity, setCapacity] = useState<Capacity>('unlimited');
   const [level, setLevel] = useState<Level>('elementary');
+  const [questionSeconds, setQuestionSeconds] = useState<number>(20);
+  const [questionFocus, setQuestionFocus] = useState<QuestionFocus>('mixed');
+  const [questionSource, setQuestionSource] = useState<QuestionSource>('bank');
+  const [finalDouble, setFinalDouble] = useState<boolean>(true);
+  const [packs, setPacks] = useState<QuizPack[]>(() => loadQuizPacks());
+  const [selectedPackId, setSelectedPackId] = useState<string>(() => loadQuizPacks()[0]?.id ?? '');
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingPack, setEditingPack] = useState<QuizPack | null>(null);
+
   const [hostPasswordInput, setHostPasswordInput] = useState('');
   const [teamMode, setTeamMode] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -60,6 +110,8 @@ export function DisplayRoom() {
   const activeRef = useRef<string | null>(routeRoomId ?? null);
   const waitScreenRef = useRef<HTMLDivElement | null>(null);
   const now = useQuestionClock(room);
+
+  const selectedPack = packs.find((p) => p.id === selectedPackId) ?? packs[0] ?? null;
 
   useRoomMusic(room, { play: true, publish: false });
 
@@ -81,6 +133,7 @@ export function DisplayRoom() {
 
   useEffect(() => {
     gameSocket.connect();
+    const emoteTimers: number[] = [];
 
     const offPair = gameSocket.on('displayPairCode', (msg) => {
       setPairCode(msg.code);
@@ -139,6 +192,19 @@ export function DisplayRoom() {
         return next;
       });
     });
+    const offEmote = gameSocket.on('emote', (msg) => {
+      if (!activeRef.current || msg.roomId !== activeRef.current || !msg.playerId || !msg.emote) return;
+      const entry: ActiveEmote = {
+        playerId: String(msg.playerId),
+        emote: msg.emote as EmoteId,
+        at: typeof msg.at === 'number' ? msg.at : Date.now(),
+      };
+      setActiveEmotes((prev) => [...prev.filter((e) => e.playerId !== entry.playerId), entry]);
+      const t = window.setTimeout(() => {
+        setActiveEmotes((prev) => prev.filter((e) => !(e.playerId === entry.playerId && e.at === entry.at)));
+      }, EMOTE_TTL_MS);
+      emoteTimers.push(t);
+    });
     const offError = gameSocket.on('error', (msg) => {
       setError(msg.message);
       setCreating(false);
@@ -174,9 +240,11 @@ export function DisplayRoom() {
       offCreated();
       offState();
       offPositions();
+      offEmote();
       offError();
       offBank();
       document.removeEventListener('fullscreenchange', onFs);
+      for (const t of emoteTimers) window.clearTimeout(t);
     };
   }, [navigate, openDisplay, requestPair, routeRoomId]);
 
@@ -204,24 +272,61 @@ export function DisplayRoom() {
     else document.exitFullscreen?.().catch(() => {});
   }
 
+  function handleSavePack(pack: QuizPack) {
+    const next = upsertQuizPack(pack);
+    setPacks(next);
+    setSelectedPackId(pack.id);
+    if (questionSource === 'bank') setQuestionSource('custom');
+    setEditorOpen(false);
+  }
+
+  function handleDeletePack(packId: string) {
+    const next = deleteQuizPack(packId);
+    setPacks(next);
+    if (selectedPackId === packId) setSelectedPackId(next[0]?.id ?? '');
+    if (next.length === 0 && questionSource !== 'bank') setQuestionSource('bank');
+  }
+
   function createRoomHere() {
+    if ((questionSource === 'custom' || questionSource === 'mix') && (!selectedPack || selectedPack.questions.length === 0)) {
+      setError('먼저 우리 교회 퀴즈팩을 만들거나 선택해 주세요.');
+      return;
+    }
     if (hostPasswordInput && !/^[0-9A-Za-z]{4,12}$/.test(hostPasswordInput)) {
-      setError('진행자 비밀번호는 영문·숫자 4~12자로 정해 주세요. 비워 두면 자동으로 만들어요.');
+      setError('선생님 리모컨 비번은 영문·숫자 4~12자로 정해 주세요. 비워 두면 자동으로 만들어요.');
       return;
     }
     setCreating(true);
     setError(null);
     const local = music.getState();
-    gameSocket.send('findOrCreateChurch', { name: '송출 PC' });
+    const resolvedChurch = churchNameInput.trim() || '송출 PC';
+    if (churchNameInput.trim()) rememberChurch(churchNameInput.trim());
+
+    const useCustom = questionSource !== 'bank' && selectedPack;
+    const finalCount =
+      questionSource === 'custom' && selectedPack
+        ? selectedPack.questions.length
+        : questionSource === 'mix' && selectedPack
+          ? Math.max(DISPLAY_QUESTION_COUNT, selectedPack.questions.length)
+          : DISPLAY_QUESTION_COUNT;
+
+    gameSocket.send('findOrCreateChurch', { name: resolvedChurch });
     const off = gameSocket.on('churchJoined', (msg) => {
       off();
+      if (churchNameInput.trim()) rememberChurch(msg.church.name, msg.church.id);
       gameSocket.send('createRoom', {
         churchId: msg.church.id,
         title: title.trim() || 'OX 성경 퀴즈',
+        welcomeMessage: welcomeMessage.trim() || undefined,
         map,
         capacity,
         level,
-        questionCount: DISPLAY_QUESTION_COUNT,
+        questionCount: finalCount,
+        questionSeconds,
+        questionFocus,
+        questionSource,
+        ...(useCustom ? { customQuestions: selectedPack.questions } : {}),
+        finalDouble,
         hostPassword: hostPasswordInput || undefined,
         teamMode,
         music: { track: local.track, enabled: local.enabled, volume: local.volume },
@@ -245,7 +350,7 @@ export function DisplayRoom() {
       ro?.disconnect();
       window.removeEventListener('resize', check);
     };
-  }, [room, pairCode, bankDetail, level, teamMode, creating, error]);
+  }, [room, pairCode, bankDetail, level, teamMode, creating, error, questionSource, packs.length]);
 
   const qrUrl = room ? joinQrUrl(room) : null;
   const textUrl = room ? joinTextUrl(room) : null;
@@ -306,7 +411,76 @@ export function DisplayRoom() {
             <p className="subtitle" style={{ textAlign: 'left', margin: 0 }}>
               방을 만들면 바로 송출 화면으로 바뀌어요. 진행·음악·일시정지는 폰 리모컨으로 하세요.
             </p>
+            <input
+              className="input input-sm"
+              value={churchNameInput}
+              maxLength={40}
+              onChange={(e) => setChurchNameInput(e.target.value)}
+              placeholder="교회·부서 이름 (예: 은혜교회 초등부 — 자동 기억)"
+            />
             <input className="input" value={title} maxLength={40} onChange={(e) => setTitle(e.target.value)} placeholder="방 제목" />
+
+            <div className="source-tabs">
+              {SOURCE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`source-tab ${questionSource === opt.value ? 'on' : ''}`}
+                  onClick={() => setQuestionSource(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {questionSource !== 'bank' && (
+              <div className="pack-selector-box">
+                {packs.length > 0 ? (
+                  <div className="pack-list-chips">
+                    {packs.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`pack-chip ${selectedPack?.id === p.id ? 'on' : ''}`}
+                        onClick={() => setSelectedPackId(p.id)}
+                      >
+                        <span>📦 {p.title}</span>
+                        <small>{p.questions.length}문제</small>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="fine-print" style={{ margin: 0 }}>
+                    저장된 퀴즈팩이 없어요. 아래 버튼으로 바로 만들어 보세요!
+                  </p>
+                )}
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => {
+                      setEditingPack(null);
+                      setEditorOpen(true);
+                    }}
+                  >
+                    + 새 퀴즈팩 만들기
+                  </button>
+                  {selectedPack && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setEditingPack(selectedPack);
+                        setEditorOpen(true);
+                      }}
+                    >
+                      퀴즈팩 편집
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
               {MAP_OPTIONS.map((o) => (
                 <button key={o.value} type="button" className={`chip ${map === o.value ? 'on' : ''}`} onClick={() => setMap(o.value)}>
@@ -315,7 +489,7 @@ export function DisplayRoom() {
               ))}
             </div>
             <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-              {([4, 8, 'unlimited'] as Capacity[]).map((c) => (
+              {(['unlimited', 8, 4] as Capacity[]).map((c) => (
                 <button key={String(c)} type="button" className={`chip ${capacity === c ? 'on' : ''}`} onClick={() => setCapacity(c)}>
                   {c === 'unlimited' ? '제한 없음' : `${c}명`}
                 </button>
@@ -328,34 +502,87 @@ export function DisplayRoom() {
                 </button>
               ))}
             </div>
+            {questionSource !== 'custom' && (
+              <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                {FOCUS_OPTIONS.map((f) => (
+                  <button key={f.value} type="button" className={`chip ${questionFocus === f.value ? 'on' : ''}`} onClick={() => setQuestionFocus(f.value)}>
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+              {TIMER_OPTIONS.map((sec) => (
+                <button key={sec} type="button" className={`chip ${questionSeconds === sec ? 'on' : ''}`} onClick={() => setQuestionSeconds(sec)}>
+                  ⏱ {sec}초
+                </button>
+              ))}
+            </div>
             <QuestionBankNote level={level} detail={bankDetail} selected={DISPLAY_QUESTION_COUNT} />
-            <p className="picker-label">진행자 비밀번호 (선생님 폰 리모컨용, 영문·숫자 4~12자)</p>
-            <input
-              className="input host-pw-input"
-              type="password"
-              autoComplete="off"
-              placeholder="비워 두면 자동으로 만들어요"
-              maxLength={12}
-              value={hostPasswordInput}
-              onChange={(e) => setHostPasswordInput(e.target.value.replace(/[^0-9A-Za-z]/g, '').slice(0, 12))}
-            />
+
             <p className="picker-label">더 재미있게</p>
             <div className="row row-wrap toggle-row">
+              <button
+                type="button"
+                className={`btn btn-sm toggle-btn ${finalDouble ? 'btn-double-on' : ''}`}
+                onClick={() => setFinalDouble((v) => !v)}
+              >
+                🔥 마지막 2배 {finalDouble ? '켜짐' : '꺼짐'}
+              </button>
               <button type="button" className={`btn btn-sm toggle-btn ${teamMode ? 'btn-primary' : ''}`} onClick={() => setTeamMode((v) => !v)}>
                 팀 대결 {teamMode ? '켜짐' : '꺼짐'}
               </button>
             </div>
+
+            <details className="advanced-accordion">
+              <summary>고급 설정 (환영 문구 · 리모컨 비번 — 자동 생성됨)</summary>
+              <div className="advanced-accordion-body">
+                <input
+                  className="input input-sm"
+                  value={welcomeMessage}
+                  maxLength={100}
+                  onChange={(e) => setWelcomeMessage(e.target.value)}
+                  placeholder="우리 교회 환영 문구 (예: 초등부 친구들 환영해요!)"
+                />
+                <div>
+                  <p className="picker-label" style={{ marginTop: 0 }}>
+                    선생님 리모컨 비번 (영문·숫자 4~12자)
+                  </p>
+                  <input
+                    className="input host-pw-input input-sm"
+                    type="password"
+                    autoComplete="off"
+                    placeholder="비워 두면 자동으로 만들어요"
+                    maxLength={12}
+                    value={hostPasswordInput}
+                    onChange={(e) => setHostPasswordInput(e.target.value.replace(/[^0-9A-Za-z]/g, '').slice(0, 12))}
+                  />
+                </div>
+              </div>
+            </details>
+
             <MusicPicker preview />
             <button className="btn btn-primary" type="button" disabled={creating || !title.trim()} onClick={createRoomHere}>
               {creating ? '만드는 중…' : '방 만들고 송출 시작'}
             </button>
-            <p className="fine-print">방을 만들면 진행자 비밀번호와 리모컨 QR을 잠깐 보여 준 뒤 숨겨요. 프로젝터에 계속 두지 마세요.</p>
+            <p className="fine-print">방을 만들면 선생님 리모컨 비번과 리모컨 QR을 잠깐 보여 준 뒤 숨겨요. 프로젝터에 계속 두지 마세요.</p>
           </section>
         </div>
         <p className="fine-print display-wait-foot">
           <Link to="/host">진행자 화면</Link> · <Link to="/">학생 화면</Link>
         </p>
         <LegalFooter className="legal-footer-dark" />
+
+        <QuizPackEditor
+          open={editorOpen}
+          initialPack={editingPack}
+          defaultChurchName={churchNameInput.trim()}
+          defaultLevel={level}
+          savedPacks={packs}
+          onClose={() => setEditorOpen(false)}
+          onSave={handleSavePack}
+          onDelete={handleDeletePack}
+        />
       </div>
     );
   }
@@ -406,8 +633,10 @@ export function DisplayRoom() {
             {room.title}
           </h1>
           <p className="subtitle" style={{ textAlign: 'left', margin: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {room.churchName && room.churchName !== '송출 PC' && <span className="badge">⛪ {room.churchName}</span>}
             참여 {room.players.length}명
             <span className={`badge badge-level ${LEVEL_CLASS[room.level]}`}>{LEVEL_LABELS[room.level]}</span>
+            {room.finalDouble && <span className="badge">🔥 마지막 2배</span>}
             {room.team?.enabled && <span className="badge badge-team">팀 대결</span>}
             {room.pin && <span className="badge badge-pin">방 PIN {room.pin}</span>}
             <span className="badge">송출</span>
@@ -447,10 +676,11 @@ export function DisplayRoom() {
             </div>
           )}
           <ResultTeams room={room} />
-          <RoomStage room={room} positions={positions} />
+          <RoomStage room={room} positions={positions} activeEmotes={activeEmotes} />
         </div>
 
         <div className={`side-panel display-side ${room.status === 'finished' ? 'side-finished' : ''}`}>
+          {canSetup && <ShareKit room={room} compact dark />}
           {showBigQr && qrUrl && (
             <div className="display-qr-panel lobby">
               <QrCode value={qrUrl} label="학생 입장 QR" className="qr-lobby" />
