@@ -1749,6 +1749,7 @@ async function main() {
     await verifyDisplayRemote();
     await verifyClientScreens();
     await verifyQuestionReports();
+    await verifyMultiChurchHitFeatures(PORT);
 
     pinTester.close();
     dup.close();
@@ -2779,6 +2780,395 @@ async function verifyQuestionReports() {
 
   for (const c of [host, s1, admin, outsider]) c.close();
   log('question report flow / hide rule ok');
+}
+
+// ---------------------------------------------------------------------------
+// Multi-Church Hit 업그레이드 종합 검증:
+//  1) 확장 문제 은행 (전체 >= 450, 난이도별 >= 100, focus: bible/season/fun)
+//  2) 우리 교회 커스텀 퀴즈팩(custom & mix) + welcomeMessage + finalDouble + 자유 O/X 전환 + 연속 정답 + 커스텀 신고 거절
+//  3) 살아있는 로비 + 빠른 이모트 + 2초 쿨타임 + 잘못된 이모트 무시
+//  4) 혼자 체험 모드 (practiceBots: 4) + 반 기록(records)에 봇 미저장 검증
+//  5) 클라이언트 quizPacks.ts 단위 검증 (parseBulkQuestions, encodeQuizPack / decodeQuizPack)
+// ---------------------------------------------------------------------------
+async function verifyMultiChurchHitFeatures(port = PORT) {
+  log(`--- multi-church hit features (port=${port}) ---`);
+
+  // 1) Expanded question bank + focus selection
+  const stats = questionBankStats();
+  let totalBankQuestions = 0;
+  for (const lvl of LEVELS) {
+    const count = stats[lvl].total;
+    assert(count >= 100, `난이도 ${lvl} 문항 수가 100개 이상이어야 함 (현재 ${count})`);
+    assert(QUESTIONS_BY_LEVEL[lvl].length === count, `QUESTIONS_BY_LEVEL.${lvl} 와 stats 일치`);
+    totalBankQuestions += count;
+  }
+  assert(totalBankQuestions >= 450, `전체 문제 은행은 450개 이상이어야 함 (현재 ${totalBankQuestions})`);
+
+  const FUN_CATEGORIES = new Set(['nonsense', 'nature', 'korean', 'current']);
+  for (const focus of ['bible', 'season', 'fun']) {
+    const picked = selectQuizQuestions({ level: 'elementary', count: 10, focus });
+    assert(picked.length === 10, `focus=${focus} 10문제 선정 실패 (${picked.length})`);
+    const uniq = new Set(picked.map((q) => q.id));
+    assert(uniq.size === 10, `focus=${focus} 선정 문항은 모두 고유해야 함`);
+    for (const q of picked) {
+      assert(q.id && q.text && (q.answer === 'O' || q.answer === 'X') && CATEGORIES.includes(q.category), `focus=${focus} 유효한 문항 구조`);
+      if (focus === 'bible') assert(q.category === 'bible', `focus=bible 문항 카테고리 오류: ${q.category}`);
+      if (focus === 'season') assert(q.category === 'season', `focus=season 문항 카테고리 오류: ${q.category}`);
+      if (focus === 'fun') assert(FUN_CATEGORIES.has(q.category), `focus=fun 문항 카테고리 오류: ${q.category}`);
+    }
+  }
+  // focus='season' 요청이 절기 문항 수보다 많을 때도 전체 풀에서 안전하게 보충되는지
+  const seasonOverflow = selectQuizQuestions({ level: 'elementary', count: 20, focus: 'season' });
+  assert(
+    seasonOverflow.length === 20 &&
+      new Set(seasonOverflow.map((q) => q.id)).size === 20 &&
+      seasonOverflow.filter((q) => q.category === 'season').length >= stats.elementary.season,
+    'focus=season 보충 폴백 동작',
+  );
+  log(`expanded question bank ok (total=${totalBankQuestions}, levels=${LEVELS.map((l) => `${l}:${stats[l].total}`).join(', ')}, focus=bible/season/fun)`);
+
+  const clients = [];
+  const track = (c) => {
+    clients.push(c);
+    return c;
+  };
+  const drain = (c, ...types) => {
+    c.buffer = c.buffer.filter((m) => !types.includes(m.type));
+  };
+
+  try {
+    // 2) Custom church quiz pack (custom & mix) + welcomeMessage + finalDouble + free O/X switching + streaks + custom report
+    const host = track(new Client('mch-host'));
+    const player = track(new Client('mch-player'));
+    await Promise.all([host.ready(), player.ready()]);
+
+    host.send('findOrCreateChurch', { name: `검증교회-멀티히트-${Date.now()}` });
+    const churchId = (await host.waitFor('churchJoined')).church.id;
+
+    const customQuestions = [
+      { text: '우리 교회 커스텀 첫 번째 문제: 다윗은 물맷돌로 골리앗을 이겼다.', answer: 'O', explanation: '사무엘상 17장 커스텀 해설', category: 'bible' },
+      { text: '우리 교회 커스텀 마지막 두 배 문제: 노아의 방주는 사막에서 만들었다.', answer: 'X', explanation: '커스텀 파이널 2배 해설', category: 'season' },
+    ];
+
+    host.send('createRoom', {
+      pin: TEST_ROOM_PIN,
+      churchId,
+      title: '커스텀파이널방',
+      capacity: 'unlimited',
+      level: 'elementary',
+      questionSeconds: 30,
+      questionCount: 2,
+      questionSource: 'custom',
+      customQuestions,
+      welcomeMessage: '환영합니다!',
+      finalDouble: true,
+    });
+    const created = await host.waitFor('roomCreated', (m) => m.room && m.room.churchId === churchId);
+    const roomId = created.room.id;
+    assert(created.room.welcomeMessage === '환영합니다!', `welcomeMessage 스냅샷 확인: ${created.room.welcomeMessage}`);
+    assert(created.room.questionSource === 'custom' && created.room.customQuestionCount === 2, '커스텀 퀴즈팩 설정 반영');
+    assert(created.room.finalDouble === true, 'finalDouble 설정 반영');
+
+    const pid = 'mch-player-1';
+    player.send('joinRoom', { pin: TEST_ROOM_PIN, roomId, deviceId: pid, nickname: '연속왕', avatar: 'circle-blue' });
+    const joined = await player.waitFor('joined');
+    assert(joined.room.welcomeMessage === '환영합니다!', '학생 스냅샷에도 welcomeMessage 가 보임');
+
+    // 3) Alive lobby + Quick Emotes + 2s cooldown + invalid emote ignored
+    drain(host, 'positions', 'emote');
+    drain(player, 'emote');
+    player.send('jump', { roomId });
+    const lobbyPos = await host.waitFor('positions', (m) => m.roomId === roomId);
+    assert(lobbyPos.players.some((p) => p.id === pid), '로비에서도 점프/움직임 시 positions 가 전송됨');
+
+    player.send('emote', { roomId, emote: 'amen' });
+    const hostEmote = await host.waitFor('emote', (m) => m.roomId === roomId && m.playerId === pid);
+    const playerEmote = await player.waitFor('emote', (m) => m.roomId === roomId && m.playerId === pid);
+    assert(hostEmote.emote === 'amen' && playerEmote.emote === 'amen', `로비 이모트 브로드캐스트 확인: ${JSON.stringify(hostEmote)}`);
+
+    // 2초 쿨타임 내 즉시 재전송 → 제한되어야 함
+    drain(host, 'emote');
+    drain(player, 'emote');
+    player.send('emote', { roomId, emote: 'party' });
+    await sleep(250);
+    assert(
+      !host.buffer.some((m) => m.type === 'emote' && m.roomId === roomId && m.playerId === pid),
+      '2초 쿨타임 내 두 번째 이모트는 차단되어야 함 (host)',
+    );
+    assert(
+      !player.buffer.some((m) => m.type === 'emote' && m.roomId === roomId && m.playerId === pid),
+      '2초 쿨타임 내 두 번째 이모트는 차단되어야 함 (player)',
+    );
+
+    // 쿨타임(2초) 경과 후 잘못된 이모트 ID는 무시되고, 뒤이은 정상 이모트는 통과
+    await sleep(1900);
+    drain(host, 'emote');
+    drain(player, 'emote');
+    player.send('emote', { roomId, emote: 'not_a_valid_emote' });
+    await sleep(200);
+    assert(
+      !host.buffer.some((m) => m.type === 'emote' && m.roomId === roomId),
+      '허용 목록에 없는 잘못된 이모트 ID는 무시되어야 함',
+    );
+    player.send('emote', { roomId, emote: 'fighting' });
+    const afterCooldownEmote = await host.waitFor('emote', (m) => m.roomId === roomId && m.playerId === pid);
+    assert(afterCooldownEmote.emote === 'fighting', '2초 쿨타임 경과 후 정상 이모트 재전송 성공');
+    log('alive lobby + quick emotes + 2s cooldown + invalid emote guard ok');
+
+    // 커스텀 2문제 게임 시작 (finalDouble: true)
+    drain(host, 'roomState');
+    drain(player, 'roomState');
+    host.send('startQuiz', { roomId });
+    const q1 = await host.waitFor('roomState', (m) => m.room.id === roomId && m.room.status === 'question' && m.room.question?.index === 0);
+    assert(q1.room.question.isCustom === true, '1번 커스텀 문항 isCustom === true');
+    assert(q1.room.question.isFinalDouble === false, '1번 문항은 마지막 문제가 아니므로 isFinalDouble === false');
+    assert(q1.room.welcomeMessage === '환영합니다!', '진행 중 스냅샷에도 welcomeMessage 유지');
+
+    // 자유 O/X 전환: O 선택 후 즉시 X 로 변경해도 player.side 가 X 로 갱신됨
+    drain(host, 'roomState');
+    player.send('answer', { roomId, choice: 'O' });
+    const sideO = await host.waitFor(
+      'roomState',
+      (m) => m.room.id === roomId && m.room.players.find((p) => p.id === pid)?.side === 'O',
+    );
+    assert(sideO.room.players.find((p) => p.id === pid)?.side === 'O', '1차 O 선택 반영');
+
+    drain(host, 'roomState');
+    player.send('answer', { roomId, choice: 'X' });
+    const sideX = await host.waitFor(
+      'roomState',
+      (m) => m.room.id === roomId && m.room.players.find((p) => p.id === pid)?.side === 'X',
+    );
+    assert(sideX.room.players.find((p) => p.id === pid)?.side === 'X', '같은 문제 중 O -> X 자유 전환 반영');
+
+    // 1라운드 정답 구역(O)으로 이동 후 공개 → +1점, streak === 1
+    await moveIntoZone(host, roomId, player, pid, ZONES.O);
+    drain(host, 'roomState');
+    drain(player, 'roomState');
+    host.send('reveal', { roomId });
+    const rev1 = await host.waitFor('roomState', (m) => m.room.id === roomId && m.room.status === 'reveal' && m.room.question?.index === 0);
+    const p1AfterR1 = rev1.room.players.find((p) => p.id === pid);
+    assert(rev1.room.lastResult.pointsAwarded === 1 && rev1.room.lastResult.isFinalDouble === false, `1라운드 점수 메타: ${JSON.stringify(rev1.room.lastResult)}`);
+    assert(p1AfterR1.score === 1 && p1AfterR1.streak === 1 && p1AfterR1.bestStreak === 1, `1라운드 정답 후 상태: ${JSON.stringify(p1AfterR1)}`);
+
+    // 커스텀 문항(custom-*) 신고 → 은행 문항을 숨기지 않고 정중히 거절
+    host.send('getQuestionBank');
+    const bankBeforeCustomReport = (await host.waitFor('questionBank')).questionBank.elementary;
+
+    drain(player, 'questionReportResult', 'error');
+    player.send('reportQuestion', { roomId, questionIndex: 0, reason: 'typo', memo: '커스텀 신고', deviceId: pid });
+    const customReportRes = await player.waitFor('questionReportResult', (m) => m.roomId === roomId);
+    assert(
+      customReportRes.ok === false && !customReportRes.duplicate && typeof customReportRes.message === 'string' && customReportRes.message.length > 0,
+      `커스텀 문항 학생 신고 거절 응답: ${JSON.stringify(customReportRes)}`,
+    );
+
+    drain(host, 'questionReportResult', 'error');
+    host.send('reportQuestion', { roomId, questionIndex: 0, reason: 'wrong_answer', deviceId: 'mch-host-device' });
+    const hostCustomReportRes = await host.waitFor('questionReportResult', (m) => m.roomId === roomId);
+    assert(hostCustomReportRes.ok === false && /직접 만든 문제/.test(hostCustomReportRes.message), `커스텀 문항 호스트 신고 거절: ${JSON.stringify(hostCustomReportRes)}`);
+
+    host.send('getQuestionBank');
+    const bankAfterCustomReport = (await host.waitFor('questionBank')).questionBank.elementary;
+    assert(bankAfterCustomReport === bankBeforeCustomReport, `커스텀 문항 신고가 은행 문항을 숨기면 안 됨 (${bankBeforeCustomReport} -> ${bankAfterCustomReport})`);
+
+    // 2라운드(마지막 문제): isFinalDouble === true, 정답 구역(X) 이동 후 +2점 → score === 3, streak === 2, bestStreak === 2
+    drain(host, 'roomState');
+    host.send('nextQuestion', { roomId });
+    const q2 = await host.waitFor('roomState', (m) => m.room.id === roomId && m.room.status === 'question' && m.room.question?.index === 1);
+    assert(q2.room.question.isCustom === true && q2.room.question.isFinalDouble === true, `파이널 2배 문항 확인: ${JSON.stringify(q2.room.question)}`);
+
+    await moveIntoZone(host, roomId, player, pid, ZONES.X);
+    drain(host, 'roomState');
+    host.send('reveal', { roomId });
+    const rev2 = await host.waitFor('roomState', (m) => m.room.id === roomId && m.room.status === 'reveal' && m.room.question?.index === 1);
+    const p1AfterR2 = rev2.room.players.find((p) => p.id === pid);
+    assert(
+      rev2.room.lastResult.pointsAwarded === 2 && rev2.room.lastResult.isFinalDouble === true,
+      `파이널 2배 lastResult 확인: ${JSON.stringify(rev2.room.lastResult)}`,
+    );
+    assert(
+      p1AfterR2.score === 3 && p1AfterR2.streak === 2 && p1AfterR2.bestStreak === 2 && p1AfterR2.correctCount === 2,
+      `파이널 2배 득점·연속 기록 확인: ${JSON.stringify(p1AfterR2)}`,
+    );
+
+    // 게임 종료 → finalResult.topStreaks 확인
+    drain(host, 'roomState');
+    host.send('nextQuestion', { roomId });
+    const fin = await host.waitFor('roomState', (m) => m.room.id === roomId && m.room.status === 'finished');
+    const streakEntry = fin.room.finalResult?.topStreaks?.find((s) => s.id === pid);
+    assert(
+      streakEntry && streakEntry.bestStreak === 2 && streakEntry.nickname === '연속왕',
+      `finalResult.topStreaks 에 연속 2회 플레이어 포함: ${JSON.stringify(fin.room.finalResult?.topStreaks)}`,
+    );
+
+    // questionSource: 'mix' 검증 (커스텀 2문제 + 은행 2문제 = 총 4문제)
+    drain(host, 'roomState');
+    host.send('startQuiz', { roomId, questionSource: 'mix', questionCount: 4 });
+    const mixCustomFlags = [];
+    for (let idx = 0; idx < 4; idx++) {
+      const qSnap = await host.waitFor('roomState', (m) => m.room.id === roomId && m.room.status === 'question' && m.room.question?.index === idx);
+      assert(qSnap.room.questionSource === 'mix', 'mix 모드 유지');
+      mixCustomFlags.push(qSnap.room.question.isCustom === true);
+      host.send('reveal', { roomId });
+      await host.waitFor('roomState', (m) => m.room.id === roomId && m.room.status === 'reveal' && m.room.question?.index === idx);
+      host.send('nextQuestion', { roomId });
+    }
+    await host.waitFor('roomState', (m) => m.room.id === roomId && m.room.status === 'finished');
+    assert(
+      mixCustomFlags.filter(Boolean).length === 2 && mixCustomFlags.filter((v) => !v).length === 2,
+      `mix 모드는 커스텀 2 + 은행 2 가 섞여야 함: ${JSON.stringify(mixCustomFlags)}`,
+    );
+    log('custom/mix quiz pack + welcomeMessage + free O/X switch + finalDouble + topStreaks + custom report rejection ok');
+
+    // 4) Solo Practice Mode (practiceBots: 4) + bots excluded from records even with groupCode linked
+    const practiceHost = track(new Client('mch-practice-host'));
+    const practiceHuman = track(new Client('mch-practice-human'));
+    await Promise.all([practiceHost.ready(), practiceHuman.ready()]);
+
+    const practiceGroupCode = `연습반${Date.now().toString().slice(-4)}`;
+    const practiceGroupPin = '5678';
+    practiceHost.send('groupOpen', { code: practiceGroupCode, pin: practiceGroupPin, create: true });
+    await practiceHost.waitFor('groupData', (m) => m.group?.code === practiceGroupCode);
+
+    practiceHost.send('createRoom', {
+      pin: TEST_ROOM_PIN,
+      churchId,
+      title: '혼자체험방',
+      capacity: 'unlimited',
+      level: 'elementary',
+      questionSeconds: 20,
+      questionCount: 1,
+      practiceBots: 4,
+    });
+    const practiceCreated = await practiceHost.waitFor('roomCreated', (m) => m.room && m.room.title === '혼자체험방');
+    const practiceRoomId = practiceCreated.room.id;
+    assert(practiceCreated.room.practiceMode === true, 'practiceBots: 4 방은 practiceMode === true');
+    const bots = practiceCreated.room.players.filter((p) => p.isBot === true);
+    assert(bots.length === 4 && practiceCreated.room.players.length === 4, `가상 봇 4명 자동 입장 확인: ${practiceCreated.room.players.length}`);
+    const botIds = new Set(bots.map((b) => b.id));
+    const botNicks = bots.map((b) => b.nickname);
+
+    // 반 연결 직후에도 봇은 절대 records 에 출석/등록되지 않아야 함
+    drain(practiceHost, 'groupData', 'roomState');
+    practiceHost.send('linkGroup', { roomId: practiceRoomId, code: practiceGroupCode, pin: practiceGroupPin });
+    const afterLinkGroup = await practiceHost.waitFor('groupData', (m) => m.group?.code === practiceGroupCode);
+    assert(afterLinkGroup.group.members.length === 0, `봇만 있는 방을 반에 연결해도 장부 회원은 0명이어야 함: ${JSON.stringify(afterLinkGroup.group.members)}`);
+    await practiceHost.waitFor('roomState', (m) => m.room.id === practiceRoomId && m.room.groupCode === practiceGroupCode);
+
+    // 실제 학생 1명 입장 후 1문제 진행 → 종료 시 실제 학생만 장부에 기록, 봇은 완전 제외
+    drain(practiceHost, 'groupData');
+    practiceHuman.send('joinRoom', { pin: TEST_ROOM_PIN, roomId: practiceRoomId, deviceId: 'mch-solo-human', nickname: '혼자연습생', avatar: 'circle-blue' });
+    await practiceHuman.waitFor('joined');
+    await practiceHost.waitFor('groupData', (m) => m.group?.code === practiceGroupCode && m.group.members.length === 1);
+
+    drain(practiceHost, 'roomState', 'groupData');
+    practiceHost.send('startQuiz', { roomId: practiceRoomId, questionCount: 1 });
+    await practiceHost.waitFor('roomState', (m) => m.room.id === practiceRoomId && m.room.status === 'question');
+    practiceHost.send('reveal', { roomId: practiceRoomId });
+    await practiceHost.waitFor('roomState', (m) => m.room.id === practiceRoomId && m.room.status === 'reveal');
+    practiceHost.send('nextQuestion', { roomId: practiceRoomId });
+    const practiceFin = await practiceHost.waitFor('roomState', (m) => m.room.id === practiceRoomId && m.room.status === 'finished');
+    const practiceGroupAfter = await practiceHost.waitFor('groupData', (m) => m.group?.code === practiceGroupCode && m.group.games.length === 1);
+
+    assert(practiceFin.room.finalResult.recorded === true, '연결된 반에 실제 학생 게임 결과는 정상 기록됨');
+    assert(
+      practiceFin.room.finalResult.awards.every((a) => !botIds.has(a.id)),
+      `달란트 지급 목록에 봇이 포함되면 안 됨: ${JSON.stringify(practiceFin.room.finalResult.awards)}`,
+    );
+    assert(
+      practiceGroupAfter.group.members.length === 1 && practiceGroupAfter.group.members[0].nickname === '혼자연습생',
+      `반 회원 목록에 실제 학생만 있어야 함: ${JSON.stringify(practiceGroupAfter.group.members)}`,
+    );
+    assert(
+      practiceGroupAfter.group.games[0].players.length === 1 && practiceGroupAfter.group.games[0].players[0].nickname === '혼자연습생',
+      `게임 기록에 봇이 들어가면 안 됨: ${JSON.stringify(practiceGroupAfter.group.games[0].players)}`,
+    );
+    const groupSerialized = JSON.stringify(practiceGroupAfter.group);
+    for (const nick of botNicks) {
+      assert(!groupSerialized.includes(nick), `반 장부 어디에도 봇 닉네임(${nick})이 저장되면 안 됨`);
+    }
+    log('solo practice mode (practiceBots: 4) + bots excluded from records ok');
+  } finally {
+    for (const c of clients) c.close();
+  }
+
+  // 5) Client quizPacks.ts unit check via esbuild bundle
+  const esbuild = await import('esbuild');
+  const bundled = await esbuild.build({
+    entryPoints: [path.join(ROOT, 'client/src/quizPacks.ts')],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'neutral',
+  });
+  const qpCode = bundled.outputFiles[0].text;
+  const qp = await import(`data:text/javascript;base64,${Buffer.from(qpCode, 'utf8').toString('base64')}`);
+
+  const bulkInput = [
+    '노아는 방주를 지었다 | O | 창세기 6장 해설',
+    '1. 다윗은 블레셋 왕이다 (X) - 이스라엘의 왕이에요',
+    'Q2. 성경은 66권이다 [O] : 구약 39권 + 신약 27권',
+    '3) 예수님은 베들레헴에서 태어나셨다 - O (마태복음 2장)',
+    '정답이 없는 잘못된 줄',
+  ].join('\n');
+  const parsed = qp.parseBulkQuestions(bulkInput);
+  assert(parsed.questions.length === 4 && parsed.skippedLines === 1, `parseBulkQuestions 개수/건너뜀 확인: ${JSON.stringify(parsed)}`);
+  assert(
+    parsed.questions[0].text === '노아는 방주를 지었다' &&
+      parsed.questions[0].answer === 'O' &&
+      parsed.questions[0].explanation === '창세기 6장 해설',
+    `파이프 형식 파싱 확인: ${JSON.stringify(parsed.questions[0])}`,
+  );
+  assert(
+    parsed.questions[1].text === '다윗은 블레셋 왕이다' &&
+      parsed.questions[1].answer === 'X' &&
+      parsed.questions[1].explanation === '이스라엘의 왕이에요',
+    `번호+괄호 형식 파싱 확인: ${JSON.stringify(parsed.questions[1])}`,
+  );
+  assert(
+    parsed.questions[2].text === '성경은 66권이다' && parsed.questions[2].answer === 'O',
+    `대괄호 형식 파싱 확인: ${JSON.stringify(parsed.questions[2])}`,
+  );
+  assert(
+    parsed.questions[3].text === '예수님은 베들레헴에서 태어나셨다' && parsed.questions[3].answer === 'O',
+    `하이픈 형식 파싱 확인: ${JSON.stringify(parsed.questions[3])}`,
+  );
+
+  const samplePack = {
+    id: 'pack-verify-1',
+    title: '여름성경학교 특집 퀴즈팩',
+    authorChurch: '사랑교회 초등부',
+    level: 'elementary',
+    createdAt: Date.now(),
+    questions: [
+      { text: '하나님은 빛이 있으라 말씀하셨다.', answer: 'O', explanation: '창세기 1:3', category: 'bible' },
+      { text: '부활절은 사흘 만에 살아나신 날이다.', answer: 'O', explanation: '기쁜 부활절!', category: 'season' },
+      { text: '모기는 방주에 타지 않았다.', answer: 'X' },
+    ],
+  };
+  const encoded = qp.encodeQuizPack(samplePack);
+  assert(typeof encoded === 'string' && encoded.length > 0 && /^[A-Za-z0-9_-]+$/.test(encoded), `URL-safe base64 인코딩 확인: ${encoded.slice(0, 32)}`);
+  const decoded = qp.decodeQuizPack(encoded);
+  assert(decoded !== null, 'decodeQuizPack 성공');
+  assert(
+    decoded.title === samplePack.title &&
+      decoded.authorChurch === samplePack.authorChurch &&
+      decoded.level === samplePack.level &&
+      decoded.questions.length === samplePack.questions.length,
+    `퀴즈팩 메타 라운드트립 일치: ${JSON.stringify(decoded)}`,
+  );
+  for (let i = 0; i < samplePack.questions.length; i++) {
+    assert(
+      decoded.questions[i].text === samplePack.questions[i].text &&
+        decoded.questions[i].answer === samplePack.questions[i].answer &&
+        (decoded.questions[i].explanation || '') === (samplePack.questions[i].explanation || '') &&
+        (decoded.questions[i].category || undefined) === (samplePack.questions[i].category || undefined),
+      `퀴즈팩 문항 ${i} 라운드트립 일치`,
+    );
+  }
+  assert(qp.decodeQuizPack('') === null && qp.decodeQuizPack('!!!invalid!!!') === null, '잘못된 인코딩 문자열은 null 반환');
+  log('client quizPacks.ts unit checks ok (parseBulkQuestions, encodeQuizPack/decodeQuizPack round-trip)');
 }
 
 function waitUntil(predicate, timeoutMs) {

@@ -101,11 +101,12 @@ class GameSocket {
   }
 
   send(type: string, payload: Record<string, unknown> = {}) {
-    const raw = JSON.stringify({ type, ...payload });
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(raw);
+      this.socket.send(JSON.stringify({ type, ...payload }));
     } else {
-      this.queue.push(raw);
+      // 고빈도 이동 입력은 연결이 끊겨 있을 때 쌓아 두지 않고 버린다 (휴대폰 절전 복귀 시 밀린 이동 방지).
+      if (type === 'move') return;
+      this.queue.push(JSON.stringify({ type, ...payload }));
       this.connect();
     }
   }

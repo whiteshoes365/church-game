@@ -40,6 +40,9 @@ import {
   findRoomByJoinCode,
   normalizeJoinCode,
   questionForReport,
+  recordPlayerEmote,
+  tickRoomBots,
+  cleanupInactiveRooms,
 } from './state.js';
 import { randomInt } from 'node:crypto';
 import { LEVELS, questionBankStats } from './questions.js';
@@ -71,6 +74,9 @@ import {
   buyItem,
   equipItem,
   verifyNicknameOwner,
+  setAsyncPersist,
+  flushPendingSaves,
+  classArkForGroup,
 } from './records.js';
 
 const PORT = Number(process.env.PORT) || 8787;
@@ -82,20 +88,26 @@ function questionBankPayload() {
   return { questionBank, questionBankDetail };
 }
 preloadQuestionReports();
+setAsyncPersist(true);
 const POSITIONS_BROADCAST_MS = 80; // ~12.5 Hz, within the 10-15 Hz target
+const WS_HEARTBEAT_MS = 30000;
+const ROOM_CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
+const ROOM_IDLE_TTL_MS = 4 * 60 * 60 * 1000;
 
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client/dist');
 const MIME = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
 const httpServer = http.createServer((req, res) => {
   let rel;
   try { rel = decodeURIComponent((req.url || '/').split('?')[0]); } catch { rel = '/'; }
-  let p = path.join(DIST, rel);
-  if (!p.startsWith(DIST) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) p = path.join(DIST, 'index.html');
+  const candidate = path.resolve(DIST, rel.replace(/^\/+/, ''));
+  const inDist = candidate === DIST || candidate.startsWith(DIST + path.sep);
+  let p = inDist ? candidate : path.join(DIST, 'index.html');
+  if (!fs.existsSync(p) || fs.statSync(p).isDirectory()) p = path.join(DIST, 'index.html');
   if (!fs.existsSync(p)) { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('church-game server ok'); return; }
   res.writeHead(200, { 'content-type': MIME[path.extname(p)] || 'application/octet-stream' });
   fs.createReadStream(p).pipe(res);
 });
-const wss = new WebSocketServer({ server: httpServer });
+const wss = new WebSocketServer({ server: httpServer, maxPayload: 512 * 1024 });
 httpServer.listen(PORT);
 
 function send(socket, type, payload) {
@@ -326,7 +338,25 @@ function requireGroupAuth(socket, code) {
   return c;
 }
 
+function refreshRoomClassArk(room) {
+  room.classArk = room.groupCode ? classArkForGroup(room.groupCode) : null;
+}
+
+function broadcastEmote(room, { playerId, emote, at }) {
+  const targets = new Set();
+  for (const s of room.hostSockets) if (viewOf(s, room) !== 'remote') targets.add(s);
+  for (const s of room.displaySockets) targets.add(s);
+  for (const p of room.players.values()) if (p.socket) targets.add(p.socket);
+  const data = JSON.stringify({ type: 'emote', roomId: room.id, playerId, emote, at });
+  for (const s of targets) {
+    if (s.readyState === s.OPEN) s.send(data);
+  }
+}
+
 function pushGroup(code) {
+  for (const room of allRooms()) {
+    if (room.groupCode === code) refreshRoomClassArk(room);
+  }
   const watchers = groupWatchers.get(code);
   if (!watchers || watchers.size === 0) return;
   const group = groupSummary(code);
@@ -334,7 +364,7 @@ function pushGroup(code) {
 }
 
 function markRoomAttendance(room, player) {
-  if (!room.groupCode || !player.recordKey) return null;
+  if (!room.groupCode || !player.recordKey || player.isBot) return null;
   try {
     const result = markAttendance(room.groupCode, { nickname: player.nickname, avatar: player.avatar });
     // 이번 출석으로 알이 부화했으면 새 동물이 바로 따라다니게
@@ -342,6 +372,7 @@ function markRoomAttendance(room, player) {
     if (result.pet) cosmetics.pet = result.pet;
     else delete cosmetics.pet;
     player.cosmetics = cosmetics;
+    refreshRoomClassArk(room);
     return result;
   } catch (err) {
     console.error('[records] 출석 기록 실패:', err.message);
@@ -357,15 +388,22 @@ function finalizeGame(room) {
   if (!room.finalResult) room.finalResult = buildFinalResult(room);
   const result = room.finalResult;
   if (result.recorded) return;
-  // 닉네임 주인 확인을 통과한 친구만 반 장부에 기록한다.
-  const players = [...room.players.values()].filter((p) => p.recordKey);
+  // 닉네임 주인 확인을 통과한 실제 학생만 반 장부에 기록한다 (가상 봇 제외).
+  const players = [...room.players.values()].filter((p) => p.recordKey && !p.isBot);
   if (!room.groupCode || players.length === 0) return;
   try {
     const { awards } = recordGame(room.groupCode, {
       roomTitle: room.title,
       level: room.level,
       totalQuestions: result.totalQuestions,
-      players: players.map((p) => ({ id: p.id, nickname: p.nickname, avatar: p.avatar, score: p.score, teamId: room.team.enabled ? p.teamId : null })),
+      players: players.map((p) => ({
+        id: p.id,
+        nickname: p.nickname,
+        avatar: p.avatar,
+        score: p.score,
+        correctCount: p.correctCount,
+        teamId: room.team.enabled ? p.teamId : null,
+      })),
       mvpNicknames: players.filter((p) => result.mvpIds.includes(p.id)).map((p) => p.nickname),
       team: result.team
         ? {
@@ -380,6 +418,7 @@ function finalizeGame(room) {
     });
     result.awards = awards;
     result.recorded = true;
+    refreshRoomClassArk(room);
     pushGroup(room.groupCode);
   } catch (err) {
     console.error('[records] 게임 기록 실패:', err.message);
@@ -391,6 +430,7 @@ function linkRoomToGroup(socket, room, code, pin) {
   room.groupCode = c;
   // 이미 들어와 있는 친구들: 닉네임이 다른 기기 것이면 기록에서만 빼고 게임은 그대로 한다.
   for (const p of room.players.values()) {
+    if (p.isBot) continue;
     try {
       const claim = claimForRoom(room, { deviceId: p.id, nickname: p.nickname, avatar: p.avatar });
       p.recordKey = claim.key;
@@ -401,52 +441,113 @@ function linkRoomToGroup(socket, room, code, pin) {
     }
     markRoomAttendance(room, p);
   }
+  refreshRoomClassArk(room);
   pushGroup(c);
 }
 
 function onQuestionTimeout(room) {
-  revealAnswer(room);
-  broadcastRoom(room);
+  try {
+    revealAnswer(room);
+    broadcastRoom(room);
+  } catch (err) {
+    console.error('[room] onQuestionTimeout failed:', err);
+  }
 }
 
-// Authoritative movement simulation ticks for every room all the time (cheap
-// even with many rooms), but the compact position broadcast is only sent to
-// rooms that are actually "in play" (question/reveal). It goes to the host
-// screen and to every connected player (their phone draws a top-down map of
-// the same coordinates), so a host does not need to be present.
-setInterval(() => {
-  for (const room of allRooms()) tickRoomPhysics(room, PHYSICS_TICK_MS);
+// Authoritative movement simulation ticks for active non-empty rooms (skips
+// finished/empty rooms to keep CPU lean across 20+ churches). Position updates
+// stream during question/reveal, and also during lobby whenever players/bots
+// are actively moving or jumping.
+const physicsInterval = setInterval(() => {
+  const now = Date.now();
+  for (const room of allRooms()) {
+    if (room.status === 'finished' || room.players.size === 0) continue;
+    try {
+      if (room.practiceMode) {
+        const botAnswered = tickRoomBots(room, now, (r, ev) => broadcastEmote(r, ev));
+        if (botAnswered) broadcastRoom(room);
+      }
+      tickRoomPhysics(room, PHYSICS_TICK_MS, now);
+    } catch (err) {
+      console.error(`[physics] tick error (${room.id}):`, err);
+    }
+  }
 }, PHYSICS_TICK_MS);
 
-setInterval(() => {
+const positionsInterval = setInterval(() => {
+  const now = Date.now();
   for (const room of allRooms()) {
-    if (room.status !== 'question' && room.status !== 'reveal') continue;
-    // 진행자 화면·송출 화면·학생에게 보낸다 (리모컨은 지도를 그리지 않으므로 보내지 않는다).
-    const targets = new Set();
-    for (const s of room.hostSockets) if (viewOf(s, room) !== 'remote') targets.add(s);
-    for (const s of room.displaySockets) targets.add(s);
-    for (const player of room.players.values()) if (player.socket) targets.add(player.socket);
-    const open = [...targets].filter((s) => s.readyState === s.OPEN);
-    if (open.length === 0) continue;
-    const data = JSON.stringify({ type: 'positions', roomId: room.id, players: serializePositions(room) });
-    for (const s of open) s.send(data);
+    if (room.players.size === 0) continue;
+    const inPlay = room.status === 'question' || room.status === 'reveal';
+    const aliveLobby = room.status === 'lobby' && now <= (room.lobbyActiveUntil || 0);
+    if (!inPlay && !aliveLobby) continue;
+    try {
+      // 진행자 화면·송출 화면·학생에게 보낸다 (리모컨은 지도를 그리지 않으므로 보내지 않는다).
+      const targets = new Set();
+      for (const s of room.hostSockets) if (viewOf(s, room) !== 'remote') targets.add(s);
+      for (const s of room.displaySockets) targets.add(s);
+      for (const player of room.players.values()) if (player.socket) targets.add(player.socket);
+      const open = [...targets].filter((s) => s.readyState === s.OPEN);
+      if (open.length === 0) continue;
+      const data = JSON.stringify({ type: 'positions', roomId: room.id, players: serializePositions(room) });
+      for (const s of open) s.send(data);
+    } catch (err) {
+      console.error(`[positions] broadcast error (${room.id}):`, err);
+    }
   }
 }, POSITIONS_BROADCAST_MS);
 
 // 리모컨 응답 현황: 문제 중에 1초마다 O / X / 아직 인원을 리모컨에만 보낸다.
-setInterval(() => {
+const remoteStatusInterval = setInterval(() => {
   for (const room of allRooms()) {
     if (room.status !== 'question') continue;
-    let data = null;
-    for (const s of room.hostSockets) {
-      if (viewOf(s, room) !== 'remote' || s.readyState !== s.OPEN) continue;
-      data ||= JSON.stringify({ type: 'remoteStatus', roomId: room.id, zoneCounts: zoneCounts(room) });
-      s.send(data);
+    try {
+      let data = null;
+      for (const s of room.hostSockets) {
+        if (viewOf(s, room) !== 'remote' || s.readyState !== s.OPEN) continue;
+        data ||= JSON.stringify({ type: 'remoteStatus', roomId: room.id, zoneCounts: zoneCounts(room) });
+        s.send(data);
+      }
+    } catch (err) {
+      console.error(`[remoteStatus] broadcast error (${room.id}):`, err);
     }
   }
 }, 1000);
 
+// 30초마다 ping/pong 으로 죽은 모바일·와이파이 소켓을 정리한다.
+const heartbeatInterval = setInterval(() => {
+  try {
+    for (const ws of wss.clients) {
+      if (ws.isAlive === false) {
+        ws.terminate();
+        continue;
+      }
+      ws.isAlive = false;
+      try {
+        ws.ping();
+      } catch {
+        ws.terminate();
+      }
+    }
+  } catch (err) {
+    console.error('[ws] heartbeat error:', err);
+  }
+}, WS_HEARTBEAT_MS);
+
+// 4시간 넘게 비어 있는 오래된 방을 주기적으로 정리한다.
+const cleanupInterval = setInterval(() => {
+  try {
+    cleanupInactiveRooms(ROOM_IDLE_TTL_MS);
+  } catch (err) {
+    console.error('[rooms] cleanup error:', err);
+  }
+}, ROOM_CLEANUP_INTERVAL_MS);
+
 wss.on('connection', (socket, req) => {
+  socket.isAlive = true;
+  socket.on('pong', () => {
+    socket.isAlive = true;
+  });
   socket.meta = { roomId: null, deviceId: null, role: null };
   // 검토 비밀번호 잠금용 (메모리에서만 쓴다. 신고·기록에는 저장하지 않는다).
   socket.remoteAddr = String(req?.headers?.['x-forwarded-for'] || '').split(',')[0].trim() || req?.socket?.remoteAddress || 'unknown';
@@ -542,6 +643,12 @@ function handleMessage(socket, msg) {
         questionCount: msg.questionCount,
         pin: msg.pin,
         hostPassword: msg.hostPassword,
+        customQuestions: msg.customQuestions,
+        questionSource: msg.questionSource,
+        questionFocus: msg.questionFocus,
+        welcomeMessage: msg.welcomeMessage,
+        finalDouble: msg.finalDouble,
+        practiceBots: msg.practiceBots,
       });
       if (msg.music) room.music = normalizeMusic(msg.music, room.music);
       attachSocket(socket, room, msg.as === 'remote' ? 'remote' : 'host');
@@ -718,7 +825,15 @@ function handleMessage(socket, msg) {
 
     case 'startQuiz': {
       const room = requireHostRoom(socket, msg.roomId);
-      startQuiz(room, msg.questionCount);
+      startQuiz(room, {
+        questionCount: msg.questionCount,
+        customQuestions: msg.customQuestions,
+        questionSource: msg.questionSource,
+        questionFocus: msg.questionFocus,
+        welcomeMessage: msg.welcomeMessage,
+        finalDouble: msg.finalDouble,
+        practiceBots: msg.practiceBots,
+      });
       advanceQuestion(room, onQuestionTimeout);
       finalizeGame(room);
       broadcastRoom(room);
@@ -732,6 +847,7 @@ function handleMessage(socket, msg) {
       // position at reveal time, not this recorded choice.
       const room = getRoom(msg.roomId);
       if (!room) throw new Error('방을 찾을 수 없어요.');
+      if (socket.meta.role !== 'player' || socket.meta.roomId !== room.id || !socket.meta.deviceId) break;
       const ok = recordAnswer(room, socket.meta.deviceId, msg.choice);
       if (ok) {
         setAutoWalkTarget(room, socket.meta.deviceId, msg.choice);
@@ -743,10 +859,9 @@ function handleMessage(socket, msg) {
     case 'move': {
       const room = getRoom(msg.roomId);
       if (!room) throw new Error('방을 찾을 수 없어요.');
-      if (socket.meta.deviceId) {
-        const requested = setPlayerInput(room, socket.meta.deviceId, { dir: msg.dir, run: msg.run, crawl: msg.crawl, sens: msg.sens });
-        if (requested) send(socket, 'gait', { roomId: room.id, ...requested });
-      }
+      if (socket.meta.role !== 'player' || socket.meta.roomId !== room.id || !socket.meta.deviceId) break;
+      const requested = setPlayerInput(room, socket.meta.deviceId, { dir: msg.dir, run: msg.run, crawl: msg.crawl, sens: msg.sens });
+      if (requested) send(socket, 'gait', { roomId: room.id, ...requested });
       break;
     }
 
@@ -764,7 +879,17 @@ function handleMessage(socket, msg) {
     case 'jump': {
       const room = getRoom(msg.roomId);
       if (!room) throw new Error('방을 찾을 수 없어요.');
-      if (socket.meta.deviceId) requestPlayerJump(room, socket.meta.deviceId);
+      if (socket.meta.role !== 'player' || socket.meta.roomId !== room.id || !socket.meta.deviceId) break;
+      requestPlayerJump(room, socket.meta.deviceId);
+      break;
+    }
+
+    case 'emote': {
+      const room = getRoom(msg.roomId);
+      if (!room) throw new Error('방을 찾을 수 없어요.');
+      if (socket.meta.role !== 'player' || socket.meta.roomId !== room.id || !socket.meta.deviceId) break;
+      const ev = recordPlayerEmote(room, socket.meta.deviceId, msg.emote);
+      if (ev) broadcastEmote(room, ev);
       break;
     }
 
@@ -821,6 +946,7 @@ function handleMessage(socket, msg) {
       if (msg.code) linkRoomToGroup(socket, room, msg.code, msg.pin);
       else {
         room.groupCode = null;
+        room.classArk = null;
         for (const p of room.players.values()) {
           p.recordKey = null;
           p.cosmetics = {};
@@ -927,6 +1053,16 @@ function handleMessage(socket, msg) {
         throw new Error('이 화면에서는 문제를 신고할 수 없어요.');
       }
       const question = questionForReport(room, msg.questionIndex, role);
+      if (question.isCustom || String(question.id || '').startsWith('custom-')) {
+        send(socket, 'questionReportResult', {
+          roomId: room.id,
+          questionIndex: Number(msg.questionIndex),
+          ok: false,
+          duplicate: false,
+          message: '우리 교회가 직접 만든 문제는 신고 대상이 아니에요. 선생님께 직접 알려 주세요!',
+        });
+        break;
+      }
       const now = Date.now();
       socket.reportTimes = socket.reportTimes.filter((t) => now - t < REPORT_BURST_MS);
       if (socket.reportTimes.length >= REPORT_BURST_MAX) throw new Error('신고를 너무 많이 보냈어요. 잠시 뒤에 다시 시도해 주세요.');
@@ -1023,5 +1159,33 @@ function requireHostRoom(socket, roomId) {
   if (!room.hostSockets.has(socket)) throw new Error('호스트만 사용할 수 있어요.');
   return room;
 }
+
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  clearInterval(physicsInterval);
+  clearInterval(positionsInterval);
+  clearInterval(remoteStatusInterval);
+  clearInterval(heartbeatInterval);
+  clearInterval(cleanupInterval);
+  const forceExit = setTimeout(() => process.exit(0), 5000);
+  forceExit.unref();
+  try {
+    await flushPendingSaves();
+  } catch (err) {
+    console.error(`[shutdown] flush failed (${signal}):`, err);
+  }
+  try {
+    wss.close();
+    httpServer.close();
+  } catch {
+    // ignore
+  }
+  process.exit(0);
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
 
 console.log(`church-game server listening on ws://localhost:${PORT}`);

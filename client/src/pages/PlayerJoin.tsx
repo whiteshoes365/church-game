@@ -6,6 +6,7 @@ import { gameSocket } from '../ws';
 import type { ChurchRef } from '../protocol';
 import { parseJoinInput } from '../joinLink';
 import { LegalFooter } from '../components/LegalFooter';
+import '../styles/player-upgrades.css';
 
 const MIN_CODE_LENGTH = 4;
 
@@ -56,6 +57,9 @@ export function PlayerJoin() {
   return (
     <div className="screen">
       <div className="screen-narrow stack">
+        <div className="join-trust-strip">
+          <span className="join-pitch-pill">설치·회원가입 없는 교회학교 3D OX 퀴즈</span>
+        </div>
         <h1 className="title">교회학교 게임 플랫폼</h1>
         <p className="subtitle">선생님 화면에 보이는 방 코드로 들어와요</p>
 
@@ -139,9 +143,16 @@ export function PlayerJoin() {
           </div>
         </details>
 
-        <button className="link-btn" onClick={() => navigate('/host')}>
-          선생님이신가요? 호스트 화면으로 이동
-        </button>
+        <div className="teacher-cta-card">
+          <div className="teacher-cta-copy">
+            <span className="teacher-cta-title">교사 · 전도사님이신가요?</span>
+            <span className="teacher-cta-sub">우리 교회 퀴즈 방을 10초 만에 무료로 열 수 있어요.</span>
+          </div>
+          <button type="button" className="teacher-cta-btn" onClick={() => navigate('/host')}>
+            선생님 · 무료 방 만들기
+          </button>
+        </div>
+
         <LegalFooter />
       </div>
     </div>

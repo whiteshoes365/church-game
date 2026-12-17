@@ -4,9 +4,10 @@ import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import { decodeAvatar, SKIN_TONES, BODY_COLORS, type HatType } from '../avatars';
 import { coneGeometry, getMaterial, sphereGeometry, unitBoxGeometry } from './shared';
-import type { Cosmetics, Gait, MoveState } from '../protocol';
+import { EMOTE_ITEMS, type Cosmetics, type EmoteId, type Gait, type MoveState } from '../protocol';
 import { OutfitOverlay, outfitMaterials, ShopExtra, ShopHat, SHOP_HAT_IDS } from './Cosmetics3D';
 import { ArkAnimal3D } from './ArkAnimal3D';
+import '../styles/stage-upgrades.css';
 
 const HAT_TYPES: HatType[] = ['none', 'cap', 'crown', 'helmet', 'flower', 'visor'];
 const PANTS_COLOR = '#2f3b52';
@@ -168,9 +169,13 @@ interface Props {
   labelLift?: number; // 이웃 이름표와 겹치지 않게 위로 올리는 높이
   gait?: Gait; // 뛰기·기어가기를 켠 동안 이름표 위에 표시
   celebrate?: boolean; // 시상대처럼 반응 동작(환호)을 시간 제한 없이 계속할 때
+  streak?: number; // 연속 정답 횟수 (2 이상이면 이름표 위에 불꽃 배지)
+  emote?: EmoteId | null; // 학생이 보낸 실시간 이모트 말풍선
+  emoteAt?: number; // 같은 이모트를 다시 눌렀을 때도 팝 애니메이션 재생
 }
 
 const GAIT_LABELS: Record<Gait, string> = { run: '뛰기!', crawl: '기어가기' };
+const EMOTE_BY_ID = new Map(EMOTE_ITEMS.map((item) => [item.id, item]));
 
 export function VoxelCharacter({
   avatarId,
@@ -187,6 +192,9 @@ export function VoxelCharacter({
   labelLift = 0,
   gait,
   celebrate = false,
+  streak,
+  emote,
+  emoteAt,
 }: Props) {
   const { skin, body, hat } = decodeAvatar(avatarId);
   const skinColor = SKIN_TONES[skin];
@@ -416,14 +424,33 @@ export function VoxelCharacter({
       {cosmetics?.pet && <ArkAnimal3D species={cosmetics.pet} />}
 
       {/* 이름표는 몸이 숙여져도(뛰기·기어가기) 같이 눕지 않게 바깥 그룹에 둔다 */}
-      {showLabel && nickname && (
-        <Html position={[0, nameTagHeight(!!shopHat, labelLift), 0]} center distanceFactor={NAME_TAG_DISTANCE_FACTOR} occlude={false}>
-          <div className="voxel-name-wrap">
-            {gait && <div className={`gait-chip ${gait} ${labelSmall ? 'small' : ''}`}>{GAIT_LABELS[gait]}</div>}
-            <div className={`voxel-name-tag ${labelSmall ? 'small' : ''}`}>{nickname}</div>
-          </div>
-        </Html>
-      )}
+      {showLabel && nickname && (() => {
+        const emoteItem = emote ? EMOTE_BY_ID.get(emote) : undefined;
+        const showStreak = typeof streak === 'number' && streak >= 2;
+        const hasOverhead = !!emoteItem || !!gait || showStreak;
+        return (
+          <Html position={[0, nameTagHeight(!!shopHat, labelLift), 0]} center distanceFactor={NAME_TAG_DISTANCE_FACTOR} occlude={false} zIndexRange={[10, 100]}>
+            <div className="voxel-name-wrap">
+              {hasOverhead && (
+                <div className="voxel-tag-stack">
+                  {emoteItem && (
+                    <div key={`${emoteItem.id}-${emoteAt ?? 0}`} className={`emote-bubble ${labelSmall ? 'small' : ''}`}>
+                      {emoteItem.emoji} {emoteItem.label}
+                    </div>
+                  )}
+                  {gait && <div className={`gait-chip ${gait} ${labelSmall ? 'small' : ''}`}>{GAIT_LABELS[gait]}</div>}
+                  {showStreak && (
+                    <div className={`streak-pill ${streak >= 3 ? 'hot' : ''} ${labelSmall ? 'small' : ''}`}>
+                      🔥 {streak}연속
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className={`voxel-name-tag ${labelSmall ? 'small' : ''}`}>{nickname}</div>
+            </div>
+          </Html>
+        );
+      })()}
     </group>
   );
 }

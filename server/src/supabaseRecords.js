@@ -75,23 +75,85 @@ export function loadClass(code) {
   return Array.isArray(rows) && rows[0] ? rows[0].data : null;
 }
 
-export function saveClass(group) {
+function buildClassPayload(group) {
   const weeklyCap = Number(group.settings?.weeklyCap);
+  return [
+    {
+      code: group.code,
+      pin_hash: group.pinHash,
+      pin_salt: group.pinSalt,
+      weekly_cap: Number.isFinite(weeklyCap) ? weeklyCap : 20,
+      created_at: group.createdAt ? new Date(group.createdAt).toISOString() : new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      data: group,
+    },
+  ];
+}
+
+export function saveClass(group) {
   request({
     method: 'POST',
     path: 'classes?on_conflict=code',
-    body: [
-      {
-        code: group.code,
-        pin_hash: group.pinHash,
-        pin_salt: group.pinSalt,
-        weekly_cap: Number.isFinite(weeklyCap) ? weeklyCap : 20,
-        created_at: group.createdAt ? new Date(group.createdAt).toISOString() : new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        data: group,
-      },
-    ],
+    body: buildClassPayload(group),
   });
+}
+
+// 비동기 저장(운영 서버 전용): 동시 입장이 몰려도 이벤트 루프를 막지 않고,
+// 같은 반 코드에 연속 쓰기가 들어오면 가장 최신 스냅샷만 합쳐서 보낸다.
+const pendingSaves = new Map(); // code -> serialized JSON body
+const activeFlushes = new Map(); // code -> Promise<void>
+
+async function postClassBodyAsync(bodyJson) {
+  const base = String(process.env.SUPABASE_URL || '').replace(/\/$/, '');
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!base || !key) return;
+  const url = `${base}/rest/v1/classes?on_conflict=code`;
+  const headers = {
+    apikey: key,
+    'Content-Type': 'application/json',
+    'Accept-Profile': 'church_game',
+    'Content-Profile': 'church_game',
+    Prefer: 'return=representation,resolution=merge-duplicates',
+  };
+  if (typeof key === 'string' && key.startsWith('eyJ')) headers.Authorization = `Bearer ${key}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: bodyJson,
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!res.ok) {
+    throw new Error(`반 기록 저장소 오류 (HTTP ${res.status}).`);
+  }
+}
+
+export function saveClassAsync(group) {
+  const code = group.code;
+  // 호출 시점의 스냅샷을 즉시 직렬화해 두어 이후 메모리 변경과 섞이지 않게 한다.
+  pendingSaves.set(code, JSON.stringify(buildClassPayload(group)));
+  if (!activeFlushes.has(code)) {
+    const loop = (async () => {
+      while (pendingSaves.has(code)) {
+        const bodyJson = pendingSaves.get(code);
+        pendingSaves.delete(code);
+        try {
+          await postClassBodyAsync(bodyJson);
+        } catch (err) {
+          console.error(`[supabase] async save failed (${code}):`, err.message);
+        }
+      }
+    })().finally(() => {
+      activeFlushes.delete(code);
+    });
+    activeFlushes.set(code, loop);
+  }
+  return activeFlushes.get(code);
+}
+
+export async function flushPendingSaves() {
+  while (activeFlushes.size > 0) {
+    await Promise.allSettled([...activeFlushes.values()]);
+  }
 }
 
 export function deleteClass(code) {

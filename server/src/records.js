@@ -158,10 +158,11 @@ function ensureStats(member) {
   return member.stats;
 }
 
-function addGameToMember(member, { at, week, roomTitle, level, score, totalQuestions }) {
+function addGameToMember(member, { at, week, roomTitle, level, score, correctCount, totalQuestions }) {
   const st = ensureStats(member);
   const total = Math.max(0, Number(totalQuestions) || 0);
-  const sc = Math.max(0, Math.min(total || Infinity, Number(score) || 0));
+  const rawCorrect = correctCount !== undefined && correctCount !== null ? Number(correctCount) : Number(score);
+  const sc = Math.max(0, Math.min(total || Infinity, rawCorrect || 0));
   st.games += 1;
   st.correct += sc;
   st.questions += total;
@@ -205,10 +206,21 @@ function loadGroupFile(code) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
+let asyncPersist = false;
+
+export function setAsyncPersist(enabled) {
+  asyncPersist = !!enabled;
+}
+
+export function flushPendingSaves() {
+  return supabaseRecords.flushPendingSaves();
+}
+
 function saveGroup(group) {
   cache.set(group.code, group);
   if (supabaseRecords.supabaseEnabled()) {
-    supabaseRecords.saveClass(group);
+    if (asyncPersist) supabaseRecords.saveClassAsync(group);
+    else supabaseRecords.saveClass(group);
     return;
   }
   saveGroupFile(group);
@@ -227,6 +239,17 @@ function loadGroup(code) {
 
 export function groupExists(code) {
   return !!loadGroup(normalizeCode(code));
+}
+
+export function classArkForGroup(code) {
+  if (!code) return null;
+  try {
+    const group = loadGroup(normalizeCode(code));
+    if (!group) return null;
+    return classArk(Object.values(group.members));
+  } catch {
+    return null;
+  }
 }
 
 // 반을 열거나(기존 PIN 확인) 새로 만든다(PIN 설정). 반환: { group, created }
@@ -480,17 +503,19 @@ export function adjustTalent(code, { nickname, delta, reason, now = Date.now() }
 // 반환: [{ id, nickname, delta, parts: [{ delta, reason, kind }] }]
 export function computeGameAwards({ players, totalQuestions, team = null }) {
   const R = TALENT_RULES;
-  const distinct = [...new Set(players.map((p) => p.score).filter((s) => s > 0))].sort((a, b) => b - a);
-  return players.map((p) => {
+  const realPlayers = players.filter((p) => !p.isBot);
+  const distinct = [...new Set(realPlayers.map((p) => p.score).filter((s) => s > 0))].sort((a, b) => b - a);
+  return realPlayers.map((p) => {
     const parts = [{ delta: R.participation, reason: '게임 참가', kind: 'game' }];
     if (p.score > 0) {
       // 경쟁 순위(1,1,3…): 나보다 점수가 높은 사람 수 + 1
-      const rank = players.filter((o) => o.score > p.score).length + 1;
+      const rank = realPlayers.filter((o) => o.score > p.score).length + 1;
       if (rank <= R.rank.length && distinct.includes(p.score)) {
         parts.push({ delta: R.rank[rank - 1], reason: `${rank}등`, kind: 'game' });
       }
     }
-    if (totalQuestions >= R.perfectMinQuestions && p.score === totalQuestions) {
+    const solved = p.correctCount !== undefined && p.correctCount !== null ? p.correctCount : p.score;
+    if (totalQuestions >= R.perfectMinQuestions && solved === totalQuestions) {
       parts.push({ delta: R.perfect, reason: '만점', kind: 'game' });
     }
     if (team && team.bonus > 0 && p.teamId && team.winnerTeamIds.includes(p.teamId)) {
@@ -503,16 +528,18 @@ export function computeGameAwards({ players, totalQuestions, team = null }) {
 // 끝난 게임을 기록하고 달란트를 원장에 적는다. 반환: { gameId, awards }
 export function recordGame(code, { roomTitle, level, totalQuestions, players, team = null, mvpNicknames = [], now = Date.now() }) {
   const group = requireGroup(code);
+  const realPlayers = (players || []).filter((p) => !p.isBot);
+  if (realPlayers.length === 0) return { gameId: null, awards: [] };
   const gameId = randomUUID();
-  const wanted = computeGameAwards({ players, totalQuestions, team });
-  const byId = new Map(players.map((p) => [p.id, p]));
+  const wanted = computeGameAwards({ players: realPlayers, totalQuestions, team });
+  const byId = new Map(realPlayers.map((p) => [p.id, p]));
   const awards = wanted.map((award) => {
     const p = byId.get(award.id);
     const { key, member } = ensureMember(group, p.nickname, p.avatar, now);
     // 게임을 했다면 그 주 출석이기도 하다 (입장 때 이미 찍혔으면 그대로).
     if (!member.attendance[isoWeekKST(now)]) member.attendance[isoWeekKST(now)] = { at: now, via: 'game' };
     syncArk(member, { now, week: isoWeekKST(now) });
-    addGameToMember(member, { at: now, week: isoWeekKST(now), roomTitle, level, score: p.score, totalQuestions });
+    addGameToMember(member, { at: now, week: isoWeekKST(now), roomTitle, level, score: p.score, correctCount: p.correctCount, totalQuestions });
     // 주간 상한 안에서만 지급 (넘는 만큼은 깎임)
     const res = grantAuto(group, key, member, award.parts, { now, gameId });
     const delta = res.parts.reduce((sum, x) => sum + x.delta, 0);
@@ -534,7 +561,7 @@ export function recordGame(code, { roomTitle, level, totalQuestions, players, te
     roomTitle,
     level,
     totalQuestions,
-    players: players.map((p) => ({ nickname: p.nickname, score: p.score, teamId: p.teamId || null })),
+    players: realPlayers.map((p) => ({ nickname: p.nickname, score: p.score, teamId: p.teamId || null })),
     mvpNicknames,
     team: team
       ? {

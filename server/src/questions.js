@@ -146,19 +146,37 @@ export function categoryCounts(total) {
   return counts;
 }
 
-// level의 문제 뱅크에서 count개를 카테고리 비율대로 뽑아요.
-// - 어떤 카테고리가 모자라면 다른 카테고리(그리고 최종적으로는 같은 level의 전체 풀)에서
-//   채워 넣어요 (요구사항: "fall back to other categories if a category runs short").
+export const QUESTION_FOCUSES = ['mixed', 'bible', 'season', 'fun'];
+const FUN_CATEGORIES = ['nonsense', 'nature', 'korean', 'current'];
+
+export function normalizeFocus(focus) {
+  return QUESTION_FOCUSES.includes(focus) ? focus : 'mixed';
+}
+
+// level의 문제 뱅크에서 count개를 뽑아요.
+// - focus: 'mixed'(기본: CATEGORY_RATIOS 비율대로), 'bible'(성경 집중), 'season'(절기 집중),
+//   'fun'(넌센스·자연·우리말·시사 중심). 집중 카테고리가 모자라면 같은 level의 전체 풀에서 채워요.
 // - excludeIds에 들어있는 문제는 가능한 한 피하고, 그래도 개수가 모자라면 그제서야 사용해요
 //   (최근에 낸 문제를 교회별로 피하기 위한 용도). → "약한" 제외.
 // - hiddenIds 는 "강한" 제외: 신고로 숨긴 문항이라 은행이 모자라도 절대 넣지 않는다.
 //   카테고리 비율과 모자랄 때 다른 카테고리로 채우는 동작은 숨기지 않은 문항 안에서만 일어난다.
-export function selectQuizQuestions({ level, count = DEFAULT_QUESTION_COUNT, excludeIds = new Set(), hiddenIds = NO_IDS } = {}) {
+export function selectQuizQuestions(arg1 = {}, arg2, arg3) {
+  const opts =
+    typeof arg1 === 'string'
+      ? { level: arg1, count: arg2 ?? DEFAULT_QUESTION_COUNT, ...(arg3 || {}) }
+      : arg1 || {};
+  const {
+    level,
+    count = DEFAULT_QUESTION_COUNT,
+    excludeIds = new Set(),
+    hiddenIds = NO_IDS,
+    focus = 'mixed',
+  } = opts;
   const lvl = normalizeLevel(level);
+  const resolvedFocus = normalizeFocus(focus);
   const visible = (list) => (hiddenIds.size === 0 ? list : list.filter((q) => !hiddenIds.has(q.id)));
   const pool = visible(QUESTIONS_BY_LEVEL[lvl]);
   const total = Math.max(0, Math.min(Math.round(count) || 0, pool.length));
-  const desired = categoryCounts(total);
 
   const used = new Set();
   const picked = [];
@@ -175,8 +193,18 @@ export function selectQuizQuestions({ level, count = DEFAULT_QUESTION_COUNT, exc
   }
 
   let shortfall = 0;
-  for (const category of CATEGORIES) {
-    shortfall += takeFrom(visible(QUESTIONS_BY_LEVEL_CATEGORY[lvl][category]), desired[category]);
+  if (resolvedFocus === 'bible') {
+    shortfall = takeFrom(visible(QUESTIONS_BY_LEVEL_CATEGORY[lvl].bible), total);
+  } else if (resolvedFocus === 'season') {
+    shortfall = takeFrom(visible(QUESTIONS_BY_LEVEL_CATEGORY[lvl].season), total);
+  } else if (resolvedFocus === 'fun') {
+    const funPool = pool.filter((q) => FUN_CATEGORIES.includes(q.category));
+    shortfall = takeFrom(funPool, total);
+  } else {
+    const desired = categoryCounts(total);
+    for (const category of CATEGORIES) {
+      shortfall += takeFrom(visible(QUESTIONS_BY_LEVEL_CATEGORY[lvl][category]), desired[category]);
+    }
   }
   if (shortfall > 0) {
     takeFrom(pool, shortfall);

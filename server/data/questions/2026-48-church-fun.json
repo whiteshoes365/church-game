@@ -1,0 +1,254 @@
+[
+  {
+    "id": "elementary-season-fun-001",
+    "level": "elementary",
+    "category": "season",
+    "text": "여름성경학교(VBS)는 주로 여름방학에 친구들과 성경을 배우고 찬양하는 즐거운 행사예요.",
+    "answer": "O",
+    "explanation": "여름성경학교는 여름방학 기간에 어린이들이 모여 말씀과 찬양, 게임을 함께 즐기는 교회학교 대표 행사예요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "elementary-season-fun-002",
+    "level": "elementary",
+    "category": "season",
+    "text": "추수감사주일은 한 해 동안 하나님이 주신 은혜와 열매에 감사드리는 날이에요.",
+    "answer": "O",
+    "explanation": "한국 교회는 보통 11월 셋째 주일에 추수감사주일을 지키며 과일과 곡식, 한 해의 은혜에 감사드려요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "elementary-season-fun-003",
+    "level": "elementary",
+    "category": "season",
+    "text": "어린이주일은 매년 12월 25일에 지키는 교회 절기예요.",
+    "answer": "X",
+    "explanation": "12월 25일은 예수님 탄생을 기뻐하는 성탄절이고, 어린이주일은 보통 5월 첫째 주일에 지켜요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "elementary-nonsense-fun-001",
+    "level": "elementary",
+    "category": "nonsense",
+    "text": "왕이 넘어지면 '킹콩'이라는 유명한 말장난 퀴즈가 있어요.",
+    "answer": "O",
+    "explanation": "왕(킹)이 쿵 넘어져서 '킹콩'! 교회학교 아이스브레이킹 단골 넌센스예요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "elementary-nonsense-fun-002",
+    "level": "elementary",
+    "category": "nonsense",
+    "text": "세상에서 가장 뜨거운 과일은 '천도복숭아'가 아니라 '수박'이라는 넌센스가 있어요.",
+    "answer": "X",
+    "explanation": "1000도나 되는 것처럼 들리는 '천도복숭아'가 세상에서 제일 뜨거운 과일이라는 말장난이에요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "elementary-nonsense-fun-003",
+    "level": "elementary",
+    "category": "nonsense",
+    "text": "소금이 죽으면 '죽염'이 된다는 말장난 퀴즈가 있어요.",
+    "answer": "O",
+    "explanation": "대나무 통에 구운 소금 '죽염'을 '죽은 소금'으로 재치 있게 바꾼 넌센스예요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "elementary-nonsense-fun-004",
+    "level": "elementary",
+    "category": "nonsense",
+    "text": "노아의 방주에서 물고기들도 모두 배 안에 자리를 배정받아 탔다는 넌센스의 정답은 'O'예요.",
+    "answer": "X",
+    "explanation": "물고기는 물속에 사니까 방주에 타지 않고도 자유롭게 헤엄쳐 다닐 수 있었겠죠!",
+    "week": "2026-48"
+  },
+  {
+    "id": "middle-season-fun-001",
+    "level": "middle",
+    "category": "season",
+    "text": "부활절에 달걀을 나누는 전통은 껍질을 깨고 나오는 새 생명처럼 예수님의 부활을 기억하려는 뜻이 담겨 있어요.",
+    "answer": "O",
+    "explanation": "달걀은 새로운 생명의 상징으로, 죽음을 이기고 살아나신 예수님의 부활을 기뻐하며 나누는 전통이 되었어요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "middle-season-fun-002",
+    "level": "middle",
+    "category": "season",
+    "text": "종려주일은 예수님께서 어린 나귀를 타고 예루살렘에 들어가신 날을 기념하며 부활절 한 주 전에 지켜요.",
+    "answer": "O",
+    "explanation": "사람들이 종려나무 가지를 흔들며 '호산나'로 맞이한 날을 기념하며, 고난주간이 시작되는 주일이에요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "middle-season-fun-003",
+    "level": "middle",
+    "category": "season",
+    "text": "맥추감사주일은 겨울에 눈이 많이 온 것을 감사하며 12월에 지키는 절기예요.",
+    "answer": "X",
+    "explanation": "맥추감사주일은 보리 수확과 한 해의 전반기 은혜에 감사하며 보통 7월 첫째 주일에 지켜요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "middle-nonsense-fun-001",
+    "level": "middle",
+    "category": "nonsense",
+    "text": "세상에서 가장 추운 바다는 '썰렁해'가 아니라 '태평양'이라는 넌센스가 있어요.",
+    "answer": "X",
+    "explanation": "유명한 넌센스 정답은 '썰렁해(海)'예요. 썰렁한 농담을 들었을 때 바다 이름처럼 붙인 말장난이에요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "middle-nonsense-fun-002",
+    "level": "middle",
+    "category": "nonsense",
+    "text": "사과가 웃으면 '풋사과'라는 넌센스 말장난이 있어요.",
+    "answer": "O",
+    "explanation": "'풋!' 하고 웃는 소리와 덜 익은 사과인 '풋사과'를 연결한 유쾌한 말장난이에요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "middle-nonsense-fun-003",
+    "level": "middle",
+    "category": "nonsense",
+    "text": "어부들이 가장 싫어하는 가수는 '배철수'라는 넌센스가 있어요.",
+    "answer": "O",
+    "explanation": "'배 철수(배를 거둬들임)'하면 고기를 못 잡으니까 나온 재치 있는 동음이의어 넌센스예요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "middle-nonsense-fun-004",
+    "level": "middle",
+    "category": "nonsense",
+    "text": "세상에서 가장 가난한 왕은 '최저임금'이 아니라 '부자왕'이라는 넌센스가 있어요.",
+    "answer": "X",
+    "explanation": "임금(왕)과 임금(월급)의 동음이의어를 활용한 '최저임금'이 유명한 넌센스 정답이에요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "high-season-fun-001",
+    "level": "high",
+    "category": "season",
+    "text": "성령강림주일(오순절)은 부활절로부터 50일째 되는 날로, 제자들에게 성령이 임하신 사건을 기념해요.",
+    "answer": "O",
+    "explanation": "오순절(Pentecost)은 부활 후 50일째로, 교회가 본격적으로 시작된 날로도 기념해요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "high-season-fun-002",
+    "level": "high",
+    "category": "season",
+    "text": "겨울·여름 수련회에서 자주 부르는 'CCM'은 Contemporary Christian Music(현대 기독교 음악)의 줄임말이에요.",
+    "answer": "O",
+    "explanation": "CCM은 현대의 다양한 음악 형식으로 신앙과 찬양을 표현하는 기독교 음악을 뜻해요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "high-season-fun-003",
+    "level": "high",
+    "category": "season",
+    "text": "교회력에서 고난주간은 성탄절 직전 일주일을 가리켜요.",
+    "answer": "X",
+    "explanation": "고난주간은 종려주일부터 부활절 전날(성토요일)까지, 예수님의 십자가 고난을 묵상하는 한 주간이에요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "high-nonsense-fun-001",
+    "level": "high",
+    "category": "nonsense",
+    "text": "반성문을 영어로 하면 '글로벌(글로 벌 받음)'이라는 넌센스가 있어요.",
+    "answer": "O",
+    "explanation": "'글로 벌을 받는다'를 발음이 같은 영어 단어 'Global'로 바꾼 학생들 단골 유머예요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "high-nonsense-fun-002",
+    "level": "high",
+    "category": "nonsense",
+    "text": "아몬드가 죽으면 '다이아몬드(Die 아몬드)'라는 말장난이 있어요.",
+    "answer": "O",
+    "explanation": "영어 'Die'와 '아몬드'를 합쳐 보석 '다이아몬드'로 만든 유명한 언어유희예요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "high-nonsense-fun-003",
+    "level": "high",
+    "category": "nonsense",
+    "text": "세상에서 가장 빠른 닭은 '후다닥'이 아니라 '거북닭'이라는 넌센스가 있어요.",
+    "answer": "X",
+    "explanation": "재빨리 움직이는 의태어 '후다닥'의 끝 글자를 '닭'으로 연결한 유쾌한 넌센스예요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "high-nonsense-fun-004",
+    "level": "high",
+    "category": "nonsense",
+    "text": "수학책을 불에 구우면 '수학익힘책'이 아니라 '국어책'이 된다는 넌센스가 있어요.",
+    "answer": "X",
+    "explanation": "불에 구워 익힌다는 말장난으로 '수학익힘책'이 되는 유명한 학교 넌센스예요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "youth-season-fun-001",
+    "level": "youth",
+    "category": "season",
+    "text": "교회력(전례력)의 새해 첫 주일은 1월 첫째 주일이 아니라 대림절 첫째 주일에 시작해요.",
+    "answer": "O",
+    "explanation": "교회력은 예수님의 오심을 기다리는 대림절 첫째 주일부터 새해를 시작해요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "youth-season-fun-002",
+    "level": "youth",
+    "category": "season",
+    "text": "종교개혁기념주일은 마르틴 루터가 95개조 반박문을 게시한 10월 31일을 기념해 보통 10월 마지막 주일에 지켜요.",
+    "answer": "O",
+    "explanation": "1517년 10월 31일 종교개혁을 기억하며 개신교회는 10월 마지막 주일을 종교개혁주일로 지켜요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "youth-season-fun-003",
+    "level": "youth",
+    "category": "season",
+    "text": "성탄절 전날 밤에 부르는 '고요한 밤 거룩한 밤'은 20세기 후반 미국에서 처음 작곡되었어요.",
+    "answer": "X",
+    "explanation": "1818년 오스트리아의 요제프 모어 신부가 작사하고 프란츠 그루버가 작곡한 찬송가예요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "youth-nonsense-fun-001",
+    "level": "youth",
+    "category": "nonsense",
+    "text": "차를 톡 하고 치면 '카톡'이 된다는 유쾌한 말장난이 있어요.",
+    "answer": "O",
+    "explanation": "자동차(Car)를 '톡' 쳐서 '카톡'! 청년부 MT 아이스브레이킹에서 자주 웃음이 터지는 넌센스예요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "youth-nonsense-fun-002",
+    "level": "youth",
+    "category": "nonsense",
+    "text": "세상에서 가장 지루한 중학교 이름은 '로딩중'이라는 넌센스 퀴즈가 있어요.",
+    "answer": "O",
+    "explanation": "화면이 멈춰 기다리게 만드는 '로딩 중(Loading...)'을 중학교 이름으로 바꾼 재치 있는 말장난이에요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "youth-nonsense-fun-003",
+    "level": "youth",
+    "category": "nonsense",
+    "text": "오리가 얼면 '언덕'이 아니라 '얼음오리'가 된다는 유명한 한 글자 차이 넌센스가 있어요.",
+    "answer": "X",
+    "explanation": "영어 'Duck(오리)'과 우리말 '언(얼다)'을 합쳐 '언덕'이 되는 재치 있는 말장난이에요.",
+    "week": "2026-48"
+  },
+  {
+    "id": "youth-nonsense-fun-004",
+    "level": "youth",
+    "category": "nonsense",
+    "text": "신사가 자기소개를 할 때 '신사임당'이라고 한다는 넌센스의 정답은 'X'예요.",
+    "answer": "X",
+    "explanation": "'신사임당(신사입니다)'이라는 발음 말장난이 실제로 유명한 넌센스여서, 정답이 X라고 한 이 문장이 X예요!",
+    "week": "2026-48"
+  }
+]

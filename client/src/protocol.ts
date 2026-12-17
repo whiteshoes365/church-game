@@ -3,6 +3,16 @@ export type Capacity = 4 | 8 | 'unlimited';
 export type MapTheme = 'sanctuary' | 'playground' | 'forest';
 export type Level = 'elementary' | 'middle' | 'high' | 'youth';
 export type Category = 'bible' | 'season' | 'nature' | 'korean' | 'current' | 'nonsense';
+export type QuestionFocus = 'mixed' | 'bible' | 'season' | 'fun';
+export type QuestionSource = 'bank' | 'custom' | 'mix';
+export type EmoteId = 'amen' | 'fighting' | 'haha' | 'whoa' | 'party';
+
+export interface CustomQuestionInput {
+  text: string;
+  answer: 'O' | 'X';
+  explanation?: string;
+  category?: Category;
+}
 
 export interface PlayerSnapshot {
   id: string;
@@ -14,6 +24,10 @@ export interface PlayerSnapshot {
   teamId?: string | null;
   cosmetics?: Cosmetics;
   recorded?: boolean;
+  streak?: number;
+  bestStreak?: number;
+  correctCount?: number;
+  isBot?: boolean;
 }
 
 // 상점에서 사서 착용한 꾸미기 아이템 (슬롯별 아이템 id)
@@ -144,6 +158,7 @@ export interface FinalResult {
   } | null;
   awards: GameAward[];
   recorded: boolean;
+  topStreaks?: { id: string; nickname: string; bestStreak: number }[];
 }
 
 export interface GroupMember {
@@ -230,6 +245,8 @@ export interface QuestionSnapshot {
   remainingMs?: number | null; // 멈춘 동안 남아 있는 시간
   answer?: 'O' | 'X'; // 리모컨에만 내려오는 정답 (공개 전)
   explanation?: string | null; // 리모컨에만
+  isFinalDouble?: boolean; // 마지막 문제 2배 역전 찬스
+  isCustom?: boolean; // 우리 교회 직접 만든 문제
 }
 
 /** 서버가 기억하는 배경 음악 선택 (소리는 송출 화면 또는 진행자 PC 에서만 난다). */
@@ -245,6 +262,8 @@ export interface LastResult {
   correctPlayerIds: string[];
   explanation?: string | null;
   category?: Category | null;
+  pointsAwarded?: number;
+  isFinalDouble?: boolean;
 }
 
 export interface Rect {
@@ -285,6 +304,27 @@ export interface GaitStatus {
   cooldownTotalMs: number;
 }
 
+export interface ActiveEmote {
+  playerId: string;
+  emote: EmoteId;
+  at: number;
+}
+
+export const EMOTE_ITEMS: { id: EmoteId; emoji: string; label: string }[] = [
+  { id: 'amen', emoji: '🙌', label: '아멘!' },
+  { id: 'fighting', emoji: '🔥', label: '화이팅!' },
+  { id: 'haha', emoji: '😆', label: 'ㅋㅋ' },
+  { id: 'whoa', emoji: '😱', label: '헉!' },
+  { id: 'party', emoji: '🎉', label: '최고!' },
+];
+
+export interface ZoneCounts {
+  O: number;
+  X: number;
+  none: number;
+  total: number;
+}
+
 export interface RoomSnapshot {
   id: string;
   pin?: string; // 호스트에게만 내려오는 방 PIN (학생 입장용)
@@ -299,11 +339,18 @@ export interface RoomSnapshot {
   remoteCount?: number; // 붙어 있는 리모컨 수
   kickedCount?: number; // 내보낸 기기 수
   churchId: string;
+  churchName?: string;
+  welcomeMessage?: string | null;
   title: string;
   map: MapTheme;
   level: Level;
   capacity: Capacity;
   questionCount?: number;
+  questionFocus?: QuestionFocus;
+  questionSource?: QuestionSource;
+  customQuestionCount?: number;
+  finalDouble?: boolean;
+  practiceMode?: boolean;
   status: RoomStatus;
   players: PlayerSnapshot[];
   hasHost: boolean;
@@ -316,6 +363,8 @@ export interface RoomSnapshot {
   lastResult: LastResult | null;
   prevQuestion?: { index: number; text: string } | null; // 진행자·리모컨만: 직전 문제 (신고용)
   groupCode?: string | null;
+  classArk?: ClassArk | null;
+  zoneCounts?: ZoneCounts;
   team?: TeamState;
   finalResult?: FinalResult | null;
 }

@@ -1,16 +1,17 @@
 // 진행자 화면(HostRoom)과 송출 화면(Display)이 함께 쓰는 "보여 주기" 조각들.
 // 여기에는 진행 버튼이 없다 — 문제·정답 띠, 3D 무대, 결과, 점수판만 그린다.
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AvatarIcon } from './AvatarIcon';
 import { FitText } from './FitText';
 import { isWebGLAvailable } from '../three/webgl';
-import type { PlayerPosition, PlayerSnapshot, RoomSnapshot } from '../protocol';
+import { EMOTE_ITEMS, type ActiveEmote, type EmoteId, type PlayerPosition, type PlayerSnapshot, type Rect, type RoomSnapshot, type Zones } from '../protocol';
 import type { ResultColumn } from '../three/ResultCanvas3D';
 import { CATEGORY_CLASS, CATEGORY_LABELS } from '../categories';
 import { questionLeftMs } from '../roomTime';
 import { QuestionTimerBar } from './QuestionTimerBar';
 import { music } from '../music';
 import { FloorDecal } from './FloorDecal';
+import '../styles/stage-upgrades.css';
 
 const HostCanvas3D = lazy(() => import('../three/HostCanvas3D'));
 const ResultCanvas3D = lazy(() => import('../three/ResultCanvas3D'));
@@ -73,10 +74,15 @@ function positionFor(player: PlayerSnapshot): { left: string; top: string } {
 /** 문제·정답 띠: 화면 위쪽 전체 폭. 큰 화면에서는 띠 : 무대 = 1 : 3 (CSS), 글자는 띠 높이에 맞춰 줄어든다. */
 export function QuestionBanners({ room, now }: { room: RoomSnapshot; now: number }) {
   const paused = !!room.question?.paused;
+  const isFinalDouble = !!(room.question?.isFinalDouble || (room.status === 'reveal' && room.lastResult?.isFinalDouble));
+  const handleUrgentTick = useCallback((sec: number) => {
+    if (music.canPlaySfx()) music.playSfx('tick', 0, sec <= 3);
+  }, []);
+
   return (
     <>
       {room.status === 'question' && room.question && (
-        <div className={`question-banner ${paused ? 'paused' : ''}`}>
+        <div className={`question-banner ${paused ? 'paused' : ''} ${isFinalDouble ? 'final-double' : ''}`}>
           <div className="question-banner-meta">
             <span className="badge">
               문제 {room.question.index + 1} / {room.question.total}
@@ -84,23 +90,25 @@ export function QuestionBanners({ room, now }: { room: RoomSnapshot; now: number
             {room.question.category && (
               <span className={`badge badge-category ${CATEGORY_CLASS[room.question.category]}`}>{CATEGORY_LABELS[room.question.category]}</span>
             )}
+            {isFinalDouble && <span className="badge badge-final-double">🔥 마지막 문제 · 2배 역전 찬스!</span>}
             {paused && <span className="badge badge-paused">잠깐 멈춤 · {Math.ceil(questionLeftMs(room, now) / 1000)}초 남음</span>}
-            <QuestionTimerBar room={room} />
+            <QuestionTimerBar room={room} onUrgentTick={handleUrgentTick} />
           </div>
           <FitText fill className="question-banner-text" text={room.question.text ?? ''} maxHeightRatio={0.34} minPx={20} />
         </div>
       )}
 
       {room.status === 'reveal' && room.lastResult && (
-        <div className="question-banner reveal">
+        <div className={`question-banner reveal ${isFinalDouble ? 'final-double' : ''}`}>
           <div className={`answer-block ${room.lastResult.correctAnswer === 'O' ? 'o' : 'x'}`}>
             <small>정답</small>
             <b>{room.lastResult.correctAnswer}</b>
           </div>
           <div className="question-banner-body">
             <FitText fill className="question-banner-text" text={room.lastResult.questionText} maxHeightRatio={0.27} minPx={20} />
-            {(room.lastResult.explanation || room.lastResult.category) && (
+            {(room.lastResult.explanation || room.lastResult.category || isFinalDouble) && (
               <p className="question-banner-explanation">
+                {isFinalDouble && <span className="badge badge-final-double">🔥 마지막 문제 · 2배 역전 찬스!</span>}
                 {room.lastResult.category && (
                   <span className={`badge badge-category ${CATEGORY_CLASS[room.lastResult.category]}`}>{CATEGORY_LABELS[room.lastResult.category]}</span>
                 )}
@@ -230,36 +238,130 @@ function FlatZones({ room }: { room: RoomSnapshot }) {
   );
 }
 
+const EMOTE_TTL_MS = 2600;
+const EMOTE_BY_ID = new Map(EMOTE_ITEMS.map((item) => [item.id, item]));
+const DEFAULT_STAGE_ZONES: Zones = {
+  O: { xmin: -7, xmax: -1.5, zmin: 1, zmax: 6.5 },
+  X: { xmin: 1.5, xmax: 7, zmin: 1, zmax: 6.5 },
+};
+
+function isInsideZone(pos: PlayerPosition, box: Rect): boolean {
+  return pos.x >= box.xmin && pos.x <= box.xmax && pos.z >= box.zmin && pos.z <= box.zmax;
+}
+
 /** 3D 무대 (WebGL 이 없으면 2D 지도). 게임이 끝나면 결과 단상. */
-export function RoomStage({ room, positions }: { room: RoomSnapshot; positions: Record<string, PlayerPosition> }) {
+export function RoomStage({
+  room,
+  positions,
+  activeEmotes,
+}: {
+  room: RoomSnapshot;
+  positions: Record<string, PlayerPosition>;
+  activeEmotes?: ActiveEmote[];
+}) {
   const webglAvailable = useMemo(() => isWebGLAvailable(), []);
   const finished = room.status === 'finished';
   const final = finished ? room.finalResult ?? null : null;
   const resultColumns = finished ? buildResultColumns(room) : [];
   const [resultReady, setResultReady] = useState(false);
+  const [blindCounts, setBlindCounts] = useState(false);
+  const [emoteClock, setEmoteClock] = useState(() => Date.now());
 
   useEffect(() => {
     if (!finished) setResultReady(false);
   }, [finished, room.id]);
 
-  // 정답 공개 순간의 효과음: 맞힌 친구가 있으면 짧은 환호, 틀린 친구가 있으면 짧은 아쉬움.
+  // 2.6초 안에 들어온 학생별 최신 이모트만 추려 내고, 만료 시점에 자동으로 지운다.
+  const { playerEmotes, nextExpireMs } = useMemo(() => {
+    const map: Record<string, { emote: EmoteId; at: number }> = {};
+    if (!activeEmotes || activeEmotes.length === 0) return { playerEmotes: map, nextExpireMs: null as number | null };
+    const now = emoteClock;
+    for (const item of activeEmotes) {
+      const age = now - item.at;
+      if (age >= EMOTE_TTL_MS) continue;
+      const prev = map[item.playerId];
+      if (!prev || item.at >= prev.at) {
+        map[item.playerId] = { emote: item.emote, at: item.at };
+      }
+    }
+    let soonest = Infinity;
+    for (const entry of Object.values(map)) {
+      const rem = EMOTE_TTL_MS - (now - entry.at);
+      if (rem < soonest) soonest = rem;
+    }
+    return { playerEmotes: map, nextExpireMs: Number.isFinite(soonest) ? Math.max(40, soonest + 30) : null };
+  }, [activeEmotes, emoteClock]);
+
+  useEffect(() => {
+    if (nextExpireMs === null) return;
+    const id = window.setTimeout(() => setEmoteClock(Date.now()), nextExpireMs);
+    return () => window.clearTimeout(id);
+  }, [nextExpireMs]);
+
+  useEffect(() => {
+    if (activeEmotes && activeEmotes.length > 0) setEmoteClock(Date.now());
+  }, [activeEmotes]);
+
+  // 정답 공개 순간의 효과음: 시간 종료 종소리 + 환호 + 3연속 이상 아르페지오 + 아쉬움.
   // 소리는 배경 음악 재생기를 거치므로 음악을 틀고 있는 화면(송출, 또는 송출이 없을 때의
   // 진행자 화면)에서만, 음악 소리 크기대로 난다. 음악이 꺼져 있거나 0 이면 나지 않는다.
   const revealing = room.status === 'reveal' && !!room.lastResult;
   const wasRevealing = useRef(revealing); // 공개 도중에 화면을 연 경우에는 울리지 않는다
+  const wasQuestion = useRef(room.status === 'question');
   useEffect(() => {
     if (revealing && !wasRevealing.current && room.lastResult) {
-      const correct = room.lastResult.correctPlayerIds.length;
+      const fromQuestion = wasQuestion.current;
+      const correctIds = room.lastResult.correctPlayerIds;
+      const correct = correctIds.length;
       const wrong = room.players.length - correct;
-      if (correct > 0) music.playSfx('cheer');
-      if (wrong > 0) music.playSfx('aww', correct > 0 ? 0.75 : 0);
+      const hasHotStreak = room.players.some((p) => correctIds.includes(p.id) && (p.streak ?? 0) >= 3);
+      if (fromQuestion) music.playSfx('gong');
+      const baseDelay = fromQuestion ? 0.14 : 0;
+      if (correct > 0) music.playSfx('cheer', baseDelay);
+      if (hasHotStreak) music.playSfx('streak', baseDelay + 0.42);
+      if (wrong > 0) music.playSfx('aww', correct > 0 ? baseDelay + 0.78 : baseDelay);
     }
     wasRevealing.current = revealing;
+    wasQuestion.current = room.status === 'question';
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revealing]);
+  }, [revealing, room.status]);
+
+  // 최종 결과 시상대 진입 시 승리 팡파르
+  const wasFinished = useRef(finished);
+  useEffect(() => {
+    if (finished && !wasFinished.current) {
+      if (music.canPlaySfx()) music.playSfx('fanfare');
+    }
+    wasFinished.current = finished;
+  }, [finished]);
+
+  // 실시간 O / X 현황 집계 (positions 기반 실시간 판정, 없으면 side / server zoneCounts 폴백)
+  const liveOx = useMemo(() => {
+    if (room.status !== 'question') return { o: 0, x: 0, total: 0 };
+    const zones = room.zones ?? DEFAULT_STAGE_ZONES;
+    if (room.players.length === 0 && room.zoneCounts) {
+      return { o: room.zoneCounts.O, x: room.zoneCounts.X, total: room.zoneCounts.total };
+    }
+    let o = 0;
+    let x = 0;
+    for (const p of room.players) {
+      const pos = positions[p.id];
+      if (pos) {
+        if (isInsideZone(pos, zones.O)) o += 1;
+        else if (isInsideZone(pos, zones.X)) x += 1;
+      } else if (p.side === 'O') {
+        o += 1;
+      } else if (p.side === 'X') {
+        x += 1;
+      }
+    }
+    return { o, x, total: room.players.length };
+  }, [room.status, room.zones, room.players, room.zoneCounts, positions]);
 
   const showResultLayer = finished && webglAvailable;
   const keepPlayLayer = !showResultLayer || !resultReady;
+  const welcomeText = room.welcomeMessage?.trim() || '';
+  const showLobbyOverlay = room.status === 'lobby' && (!!welcomeText || !!room.classArk || !!room.practiceMode);
 
   return (
     <div className="map-area-3d">
@@ -280,6 +382,9 @@ export function RoomStage({ room, positions }: { room: RoomSnapshot; positions: 
               correctPlayerIds={finished ? undefined : room.lastResult?.correctPlayerIds}
               positions={positions}
               zones={room.zones}
+              map={room.map}
+              playerEmotes={playerEmotes}
+              pointsAwarded={finished ? undefined : room.lastResult?.pointsAwarded}
             />
           </div>
         </Suspense>
@@ -292,8 +397,23 @@ export function RoomStage({ room, positions }: { room: RoomSnapshot; positions: 
           <div className="map-avatars">
             {room.players.map((p) => {
               const pos = flatPosition(room, p, positions[p.id]);
+              const activeEmote = playerEmotes[p.id];
+              const emoteItem = activeEmote ? EMOTE_BY_ID.get(activeEmote.emote) : undefined;
+              const showStreak = typeof p.streak === 'number' && p.streak >= 2;
               return (
                 <div key={p.id} className="map-avatar" style={{ left: pos.left, top: pos.top }}>
+                  {(emoteItem || showStreak) && (
+                    <div className="map-avatar-float">
+                      {emoteItem && (
+                        <span key={`${emoteItem.id}-${activeEmote.at}`} className="emote-bubble small">
+                          {emoteItem.emoji} {emoteItem.label}
+                        </span>
+                      )}
+                      {showStreak && (
+                        <span className={`streak-pill small ${p.streak! >= 3 ? 'hot' : ''}`}>🔥 {p.streak}연속</span>
+                      )}
+                    </div>
+                  )}
                   <div className="map-avatar-sprite">
                     <AvatarIcon avatarId={p.avatar} size={36} />
                   </div>
@@ -304,6 +424,49 @@ export function RoomStage({ room, positions }: { room: RoomSnapshot; positions: 
           </div>
         </div>
       )}
+
+      {showLobbyOverlay && (
+        <div className="stage-lobby-overlays">
+          {welcomeText && <div className="stage-welcome-ribbon">✨ {welcomeText}</div>}
+          {(room.classArk || room.practiceMode) && (
+            <div className="stage-lobby-pills">
+              {room.classArk && (
+                <span className="stage-lobby-pill ark">
+                  🚢 우리 반 방주 {room.classArk.filled}/{room.classArk.total}종
+                </span>
+              )}
+              {room.practiceMode && <span className="stage-lobby-pill practice">🧪 혼자 체험 모드 (가상 학생 참여 중)</span>}
+            </div>
+          )}
+        </div>
+      )}
+
+      {room.status === 'question' && (
+        <div className="stage-ox-overlay" aria-label="실시간 O X 현황">
+          <div className="stage-ox-row">
+            <span className={`stage-ox-counts ${blindCounts ? 'blind' : ''}`}>
+              <span className="stage-ox-o">O {blindCounts ? '?' : liveOx.o}명</span>
+              <span className="stage-ox-sep">·</span>
+              <span className="stage-ox-x">X {blindCounts ? '?' : liveOx.x}명</span>
+            </span>
+            <button
+              type="button"
+              className="stage-ox-blind-btn"
+              onClick={() => setBlindCounts((prev) => !prev)}
+              aria-pressed={blindCounts}
+            >
+              {blindCounts ? '🙈 현황 보기' : '👁️ 현황 숨기기'}
+            </button>
+          </div>
+          {!blindCounts && liveOx.total > 0 && (
+            <div className="stage-ox-split" aria-hidden="true">
+              <div className="stage-ox-fill-o" style={{ width: `${(liveOx.o / liveOx.total) * 100}%` }} />
+              <div className="stage-ox-fill-x" style={{ width: `${(liveOx.x / liveOx.total) * 100}%` }} />
+            </div>
+          )}
+        </div>
+      )}
+
       {finished && final && resultColumns.length === 0 && (
         <div className="result-empty-stage" role="status">
           <b>기록 없음</b>
